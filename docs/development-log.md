@@ -20,3 +20,11 @@ The owner requested an original modern tower management game, self-produced asse
 | How does the player manage staff? | Budgets, crew capacity, and locations, with automatic job assignments. | Track the service backlog and travel times for cleaning, maintenance, and supply jobs. |
 
 Created the public [n30nex/SlopTower repository](https://github.com/n30nex/SlopTower) with `main` as the default branch. The reference hardware profile is an Intel Core i5-4690K and GeForce GTX 1060 6 GB. The [production plan](production-plan.md) proposes a 12-floor first playable and a separate 220-floor performance test.
+
+## November 28, 2026 · Transit Lab
+
+The owner chose the 220-floor crowd and rendering benchmark for the first hands-on review. Built a standalone Windows inspection app and a camera-independent simulation with 12,000 scheduled travelers. The four service layouts use the same demand fixture. The headless suite checks the final digest of each layout, passenger and queue accounting, car capacity, and repeatability across runs.
+
+The prototype uses Godot 4.7.2 with an orthographic 3D cutaway, ten-floor instancing groups and three camera scales. The two-pass capture compares frame pacing at 1× and selection response at 4× while completing every trip. [Benchmark notes](transit-benchmark.md)
+
+The extracted release build completed both 1080p rushes on the i5-4690K and GTX 1060 6 GB. The highest per-view p95 frame time was 1.56 ms at normal speed. All 113 fast-forward floor selections reached the intended floor, with a highest per-view p95 input-to-draw latency of 3.64 ms. Adding the two-floor stair link cut median wait from 218 to 139 simulated seconds. All four layouts retained a final outcome for every traveler. [Reference measurements and traces](benchmarks/transit-lab-0.1.0/results.md)

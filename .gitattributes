@@ -1,0 +1,4 @@
+benchmark/** text=auto eol=lf
+tools/** text=auto eol=lf
+*.zip binary
+*.jpg binary

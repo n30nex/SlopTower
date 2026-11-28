@@ -1,0 +1,59 @@
+name: Windows transit lab
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['releases/transit-lab-0.1.0.md']
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned official Godot editor and Windows templates
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = 'https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable'
+          $dir = Join-Path $env:RUNNER_TEMP 'godot'
+          New-Item -ItemType Directory $dir | Out-Null
+          function Receive-Asset($name, $sha) {
+            $output = Join-Path $dir $name
+            curl.exe --fail --location --silent --show-error --retry 3 --output $output "$base/$name"
+            if ($LASTEXITCODE -ne 0 -or (Get-FileHash $output -Algorithm SHA256).Hash -ne $sha) {
+              throw "Download verification failed for $name."
+            }
+            return $output
+          }
+          $editor = Receive-Asset 'Godot_v4.7.2-stable_win64.exe.zip' '731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953'
+          $templates = Receive-Asset 'Godot_v4.7.2-stable_export_templates.tpz' 'f298490b8d44d934be425a5a65a51bf15f422428b229a06a6e11d9ffea248011'
+          Expand-Archive -LiteralPath $editor -DestinationPath $dir
+          $dest = Join-Path $env:APPDATA 'Godot/export_templates/4.7.2.stable'
+          New-Item -ItemType Directory -Force $dest | Out-Null
+          $archive = [IO.Compression.ZipFile]::OpenRead($templates)
+          try {
+            foreach ($entry in $archive.Entries) {
+              if ($entry.Name -in 'version.txt','windows_release_x86_64.exe','windows_release_x86_64_console.exe') {
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $dest $entry.Name), $true)
+              }
+            }
+          } finally { $archive.Dispose() }
+          "TRANSIT_EDITOR=$(Join-Path $dir 'Godot_v4.7.2-stable_win64_console.exe')" >> $env:GITHUB_ENV
+      - name: Export and verify the Windows release build
+        shell: pwsh
+        run: ./tools/Build-TransitLab.ps1 -Godot $env:TRANSIT_EDITOR
+      - name: Publish benchmark prerelease
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $assets = Get-ChildItem dist -File | Where-Object { $_.Name -match '\.zip(\.sha256)?$' }
+          $paths = @($assets.FullName)
+          if ($paths.Count -ne 2) { throw 'Expected a Windows ZIP and SHA-256 file.' }
+          $paths += (Resolve-Path 'docs/benchmarks/transit-lab-0.1.0/SlopTower-TransitLab-0.1.0-Reference.zip').Path
+          gh release create transit-lab-v0.1.0 @paths --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title 'Transit Lab 0.1.0 — 220-floor benchmark' --notes-file releases/transit-lab-0.1.0.md
+          if ($LASTEXITCODE -ne 0) { throw 'Release publication failed.' }

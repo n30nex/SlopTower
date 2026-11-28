@@ -1,0 +1,14 @@
+{
+  "name": "Morning interchange",
+  "seed": 2201060,
+  "floors": 220,
+  "population": 12000,
+  "wave_size": 3000,
+  "wave_gap_seconds": 12,
+  "district_height": 22,
+  "cars_per_district": 2,
+  "car_capacity": 40,
+  "floors_per_second": 5,
+  "door_seconds": 2,
+  "simulation_seconds_per_real_second": 20
+}
