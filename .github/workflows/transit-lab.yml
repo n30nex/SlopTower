@@ -91,4 +91,7 @@ jobs:
           }
           python tools/pack_contents.py (Join-Path $install 'SlopTower.pck') --expected releases/transit-lab-0.1.0-payload.json
           if ($LASTEXITCODE -ne 0) { throw 'One or more packed resources differ.' }
+          $sceneCheck = (Resolve-Path 'tools/verify-entry-scene.gd').Path
+          & $env:TRANSIT_EDITOR --headless --main-pack (Join-Path $install 'SlopTower.pck') --script $sceneCheck
+          if ($LASTEXITCODE -ne 0) { throw 'Public entry scene differs from the measured configuration.' }
           Write-Host 'Verified the release checksum, measured game files, reference traces and offline regression.'
