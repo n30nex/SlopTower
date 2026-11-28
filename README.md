@@ -4,6 +4,8 @@ SlopTower is an original tower-management game about moving a city’s worth of 
 
 The tower stands above a transit station in a dense international city. A morning office rush, an evening show, and a hotel check-in each put a different load on the building. Rents and loans, room bookings and shop sales, deliveries, cleaning, utilities, and maintenance all feed back into its finances.
 
+The career takes its gameplay cues from *SimTower* and *Yoot Tower*. Place and lease individual units, follow tenants through their day, and use rent and retail revenue to improve the building. Service quality and occupancy earn the tower its rating and unlock new facilities.
+
 The intended release is a free Windows download from GitHub. It runs offline, supports shareable save files, and offers an open-ended financial career and a separate creative mode. Both use the same travel simulation and support towers above 200 floors.
 
 ## Play the transit benchmark

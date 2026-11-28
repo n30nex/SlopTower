@@ -75,10 +75,10 @@ jobs:
           $install = Join-Path $env:RUNNER_TEMP 'clean-install'
           Expand-Archive -LiteralPath $zip -DestinationPath $install
           $expected = Get-Content -Raw releases/transit-lab-0.1.0-payload.json | ConvertFrom-Json
-          foreach ($item in $expected.PSObject.Properties) {
+          foreach ($item in $expected.files.PSObject.Properties) {
             $actual = (Get-FileHash (Join-Path $install $item.Name)).Hash.ToLowerInvariant()
             Write-Host "$($item.Name)  $actual"
-            if ($actual -ne $item.Value) { throw "The public $($item.Name) differs from the measured file." }
+            if ($actual -ne $item.Value -and $item.Name -ne 'SlopTower.pck') { throw "The public $($item.Name) differs from the measured file." }
           }
           $reference = Join-Path $download 'SlopTower-TransitLab-0.1.0-Reference.zip'
           $source = Join-Path 'docs/benchmarks/transit-lab-0.1.0' (Split-Path $reference -Leaf)
@@ -89,4 +89,6 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or -not $json -or -not ($json | ConvertFrom-Json).passed) {
             throw 'Public package failed the offline travel regression.'
           }
+          python tools/pack_contents.py (Join-Path $install 'SlopTower.pck') --expected releases/transit-lab-0.1.0-payload.json
+          if ($LASTEXITCODE -ne 0) { throw 'One or more packed resources differ.' }
           Write-Host 'Verified the release checksum, measured game files, reference traces and offline regression.'

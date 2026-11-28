@@ -1,4 +1,29 @@
 {
-  "SlopTower.exe": "d34d36f3be1a6c49c56525ae86469b92e4f417ddf0b43cf00dd80c385c4b0562",
-  "SlopTower.pck": "137643edf79ff510fa89212bbac10d6cc541775c699ed80d49b06647ede5cae0"
+  "files": {
+    "SlopTower.exe": "d34d36f3be1a6c49c56525ae86469b92e4f417ddf0b43cf00dd80c385c4b0562",
+    "SlopTower.pck": "137643edf79ff510fa89212bbac10d6cc541775c699ed80d49b06647ede5cae0"
+  },
+  "resources": {
+    ".godot/exported/133200997/export-3070c538c03ee49b7677ff960a3f5195-main.scn": "d5a87f028e506d60c9777772ac4d51111927cc50e911c19f7db23f8feb571314",
+    ".godot/global_script_class_cache.cfg": "f61aa7ad3097022d6a9d110ca3f73fa7bb348ec2cf9a6e7c9523574dc75f5a16",
+    ".godot/uid_cache.bin": "214f1a87d6064d0e324f235b0e7dcbe2169c3667224f41f9e761d07e4d2e9e83",
+    "expected_results.json": "4694619f49b325bc4db7d63378044182cf09887e09e275a511d4b3664579fbcd",
+    "lab.gd.remap": "4cfe4072e4e880cd6b091265bf37ca0daf9cdaa937793a19c32209b0d5f4c3d6",
+    "lab.gdc": "3a83d61adf70c20153b5b172e625fccf429255715df8fcbca344ca4372db6e3b",
+    "main.tscn.remap": "d9c97331527c6a3b9104e4fa99f521a20116b428cb40fad052d76a8c7ffd0500",
+    "morning_220.json": "1e1d7d21a35eb70d9858f119944ebba2b71294c630c853eca61b30c15934cb1c",
+    "panel.gd.remap": "3ea0d411f707bfcf87329c7cbfd47839d18787963453a636c91903c5807c4de6",
+    "panel.gdc": "b1c80c64dc2d3493b42b34e1b89e6829f1ec90308ecb542cfb56bf773fe64611",
+    "project.binary": "ee64ea1045eac26e999679ae384a35112e83ea70c61b0f392710b76e13fa2e66",
+    "recorder.gd.remap": "ef2dc8060a68bd82ae0f76235734df0a0563bb38b3b9adb2ba88fa90820f482e",
+    "recorder.gdc": "5eb1574153a3ed71f462c2de465a4f8bfcf8cba0188e323e8b9d21718f3bdc64",
+    "section.gd.remap": "3f6bb860250f1222b8752d36df166fa79da1066ae206079476ce39f0b6fa9cf1",
+    "section.gdc": "70f67f6e9a0fd583ae17b857b874b771bc4d446e4495316fdc40bf2e8e9b1d58",
+    "simulation.gd.remap": "9279597b77577eb7ab295ad518b202ce05854316202aad867c00348a70f46c47",
+    "simulation.gdc": "08500e11a0a239b5ebbf5ef5dc8b69c5af10d4f108f2182cede88237d55746aa",
+    "traffic_plot.gd.remap": "f462db03d59ddeabec527148ad0d2d53921dbeef94cf49845da84b65cb300733",
+    "traffic_plot.gdc": "6e824596e204ae3dd60f21afb750500eb1cf1f1fc317c66197ad7d51b9056f45",
+    "verify.gd.remap": "aa29f9780ff3645f65600599cf8e565554ab536d70f9ce97fd7d5c92646e09c2",
+    "verify.gdc": "e1a6be766a694208db5693fdb3cdfe50fc4b20a9ec001bc3dc6e659055df9246"
+  }
 }

@@ -28,3 +28,7 @@ The owner chose the 220-floor crowd and rendering benchmark for the first hands-
 The prototype uses Godot 4.7.2 with an orthographic 3D cutaway, ten-floor instancing groups and three camera scales. The two-pass capture compares frame pacing at 1× and selection response at 4× while completing every trip. [Benchmark notes](transit-benchmark.md)
 
 The extracted release build completed both 1080p rushes on the i5-4690K and GTX 1060 6 GB. The highest per-view p95 frame time was 1.56 ms at normal speed. All 113 fast-forward floor selections reached the intended floor, with a highest per-view p95 input-to-draw latency of 3.64 ms. Adding the two-floor stair link cut median wait from 218 to 139 simulated seconds. All four layouts retained a final outcome for every traveler. [Reference measurements and traces](benchmarks/transit-lab-0.1.0/results.md)
+
+## November 28, 2026 · Career gameplay direction
+
+The owner identified *SimTower* and *Yoot Tower* as references for the management loop. The updated first playable follows a tower through morning arrivals, lunch trade, closing time and the next leasing decision. Room placement, rent, traffic, tenant satisfaction and tower rating connect to visible people and individual units. Original sites give the player different demand patterns. [Production plan](production-plan.md)

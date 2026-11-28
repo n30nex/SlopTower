@@ -4,6 +4,20 @@ Working design dated November 28, 2026. “Confirmed” records the project owne
 
 ## The game we are making
 
+The owner named *SimTower* and *Yoot Tower* as the gameplay references. SlopTower's career opens on a small transit site. The player builds individual spaces in the cutaway, attracts tenants, watches the building over a day and spends its earnings on the next improvement. A successful building should feel different at breakfast, lunch and closing time.
+
+### How a day plays
+
+| Player decision | What the player sees | What changes in the next decision |
+| --- | --- | --- |
+| Extend a floor and place an office, apartment, café or hotel room | A specific unit takes floor space and cash. Its occupants use the entrance, lobby and vertical transport on their own schedules. | Offices create morning arrivals and lunchtime trips. Residents travel in the opposite direction. Hotel and retail peaks arrive later. |
+| Choose rents and room rates | An inspector shows paying occupancy, vacancy, recent income and the reasons behind tenant satisfaction. | A higher asking price can improve income per occupied unit while delaying take-up or losing renewals. |
+| Watch a queue, then change the building | Select a traveler to see their origin, destination and time spent waiting. Place stairs, change lift stops or add capacity. Cars dispatch automatically. | Replaying the same demand shows whether tenants arrived sooner, which businesses they reached and whether the improvement paid for itself. |
+| Choose quiet and busy neighbours | Residents and guests react to late noise. Shops benefit from nearby pedestrian traffic. Staff need a route to the rooms they service. | Room placement and hours affect retention, bookings, footfall and operating costs. |
+| Earn a higher tower rating | Show the next rating's population, service-quality and financial requirements in the building inspector. | Sustained occupancy and a well-run building unlock new facilities. Height alone has no rating reward. |
+
+The first site is an original urban interchange with office commuters, residents and a street café. A later waterfront market site should shift demand toward afternoon trade and overnight stays. The same room and transport rules should yield different profitable layouts at the two sites. The *SimTower* manual describes tenant inspection, transport and evaluation. Contemporary coverage of *Yoot Tower* describes how its locations reward different mixes of businesses. [SimTower manual](https://manuals.plus/m/a433f22aaf4c1fedd7d2cd5fdcf38572160626e08c2d600f073e684e3869ca5f.pdf) · [Yoot Tower review, GameSpot](https://www.gamespot.com/reviews/yoot-tower-review/1900-2532036/)
+
 | Decision | Direction | Consequence for the player |
 | --- | --- | --- |
 | Building | Confirmed. One room deep, viewed from the side in 3D. | Every tenant frontage and vertical connection can be read in one cutaway. Materials, animated occupants, furniture, shadows, and light give the section depth. |
@@ -35,6 +49,8 @@ Use a hotel floor to test that these systems work together. A late train deliver
 ## First playable build
 
 Build a 12-floor block with a street entrance, apartments, offices, a café, stairs, and an elevator bank. Give it a repeatable morning rush and a small operating budget. The player places or removes rooms, builds a stair link, edits lift stops, inspects an individual journey, and watches the next rush. A second save slot starts from the same morning for comparison.
+
+Follow the morning through lunch and the evening close. A commuter takes a specific office, can visit an open café, and leaves through the station. Compare an expensive office behind a congested lift with a reasonably priced, well-served unit. The end-of-day ledger must reconcile rental income, café sales, upkeep and cash. The following day must expose a real lease, vacancy or rating consequence of the player's choice.
 
 | What to prove | How to check it |
 | --- | --- |
