@@ -1,3 +1,4 @@
 benchmark/.godot/
 build/
 dist/
+__pycache__/

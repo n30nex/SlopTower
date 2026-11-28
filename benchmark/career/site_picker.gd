@@ -1,0 +1,46 @@
+extends ConfirmationDialog
+const Sites = preload("res://career/sites.gd")
+signal chosen(site_id: String)
+var options := OptionButton.new()
+var modes := OptionButton.new()
+var detail := Label.new()
+
+func _ready():
+	title = "Start a new tower"
+	ok_button_text = "Start new tower"
+	cancel_button_text = "Keep playing"
+	min_size = Vector2i(550,315)
+	exclusive = true
+	var body := VBoxContainer.new()
+	body.add_theme_constant_override("separation",13)
+	add_child(body)
+	var prompt := Label.new()
+	prompt.text = "Choose a site"
+	prompt.add_theme_font_size_override("font_size",22)
+	body.add_child(prompt)
+	options.add_theme_font_size_override("font_size",19)
+	for id in Sites.IDS:
+		options.add_item(Sites.title(id))
+	body.add_child(options)
+	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	detail.custom_minimum_size = Vector2(480,65)
+	body.add_child(detail)
+	for label_text in ["Career  ·  Earn money and permits","Creative  ·  Build freely","Creative  ·  Explore a populated 220-floor tower"]:
+		modes.add_item(label_text)
+	modes.add_theme_font_size_override("font_size",18)
+	body.add_child(modes)
+	var note := Label.new()
+	note.text = "Save the current tower first if you want to return to it."
+	body.add_child(note)
+	options.item_selected.connect(update_description)
+	confirmed.connect(func(): chosen.emit(Sites.IDS[options.selected]))
+	update_description(0)
+
+func update_description(index: int):
+	detail.text = Sites.description(Sites.IDS[index])
+
+func mode_id() -> String:
+	return ["career","creative","example"][maxi(0,modes.selected)]
+
+func present(_host = null):
+	popup_centered(Vector2i(560,325))

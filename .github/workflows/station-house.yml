@@ -1,0 +1,66 @@
+name: Windows Station House
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['releases/station-house-0.2.0.md']
+permissions:
+  contents: write
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-godot
+      - name: Build and test the tenant-management preview
+        shell: pwsh
+        run: ./tools/Build-StationHouse.ps1 -Godot $env:TRANSIT_EDITOR
+      - name: Publish and test a clean download
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = 'station-house-v0.2.0'
+          $name = 'SlopTower-StationHouse-0.2.0-Windows-x64.zip'
+          $zipPath = (Resolve-Path (Join-Path dist $name)).Path
+          $reference = 'releases/station-house-0.2.0-payload.json'
+          $expectedFiles = (Get-Content $reference -Raw | ConvertFrom-Json).files
+          function Confirm-Game($folder) {
+            foreach ($item in $expectedFiles.PSObject.Properties) {
+              if ($item.Name -ne 'SlopTower.pck' -and (Get-FileHash (Join-Path $folder $item.Name)).Hash -ne $item.Value) { throw "Measured file differs: $($item.Name)" }
+            }
+            $pack = Join-Path $folder 'SlopTower.pck'
+            python tools/pack_contents.py $pack --expected $reference
+            if ($LASTEXITCODE -ne 0) { throw 'Game resources differ from the GTX 1060 build.' }
+            $entryCheck = (Resolve-Path tools/verify-entry-scene.gd).Path
+            & $env:TRANSIT_EDITOR --headless --main-pack $pack --script $entryCheck -- --station-house
+            if ($LASTEXITCODE -ne 0) { throw 'Unexpected entry scene.' }
+          }
+          Confirm-Game (Join-Path dist ([IO.Path]::GetFileNameWithoutExtension($name)))
+          gh release view $tag --repo $env:GITHUB_REPOSITORY --json tagName
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag $zipPath "$zipPath.sha256" --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title 'Station House 0.2.0 — playable tower management' --notes-file releases/station-house-0.2.0.md
+            if ($LASTEXITCODE -ne 0) { throw 'Release publication failed.' }
+          }
+          $download = Join-Path $env:RUNNER_TEMP 'public-station-house'
+          gh release download $tag --repo $env:GITHUB_REPOSITORY --dir $download
+          if ($LASTEXITCODE -ne 0) { throw 'Release download failed.' }
+          $received = Join-Path $download $name
+          $expected = ((Get-Content -Raw "$received.sha256").Trim() -split '\s+')[0]
+          if ((Get-FileHash $received).Hash -ne $expected) { throw 'Public checksum differs.' }
+          $install = Join-Path $download 'game'
+          Expand-Archive -LiteralPath $received -DestinationPath $install
+          Confirm-Game $install
+          $lines = & (Join-Path $install 'SlopTower.exe') --headless -- --verify | Out-String
+          $result = $lines -split "`n" | Where-Object { $_.StartsWith('{"errors"') } | Select-Object -Last 1
+          if ($LASTEXITCODE -ne 0 -or -not $result -or -not ($result | ConvertFrom-Json).passed) { throw 'Downloaded career preview failed its regression.' }
+          foreach ($fixture in 'verify-station-controls.gd','verify-station-management.gd') {
+            $inputScript = (Resolve-Path (Join-Path tools $fixture)).Path
+            $controls = & $env:TRANSIT_EDITOR --headless --main-pack (Join-Path $install 'SlopTower.pck') --script $inputScript 2>&1 | Out-String
+            Write-Host $controls
+            $result = $controls -split "`n" | Where-Object { $_ -match '^\{.*"passed"' } | Select-Object -Last 1
+            if ($LASTEXITCODE -ne 0 -or $controls -match 'SCRIPT ERROR|SHADER ERROR' -or -not $result -or -not ($result | ConvertFrom-Json).passed) { throw "Downloaded game failed $fixture." }
+          }
+          Write-Host 'Public Windows download, checksum, travel, finance, camera, time controls and save replay verified.'

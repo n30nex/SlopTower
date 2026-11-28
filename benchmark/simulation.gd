@@ -1,14 +1,20 @@
 extends RefCounted
 ## Integer time, stable traveler IDs and deterministic FIFO dispatch. No scene dependencies.
 
-enum { SCHEDULED, WALK_IN, QUEUED, RIDING, STAIRS, WALK_OUT, DONE, UNREACHABLE }
+enum { SCHEDULED, WALK_IN, QUEUED, RIDING, STAIRS, WALK_OUT, DONE, UNREACHABLE, ESCALATOR }
+enum { GENERAL_ROUTE, PUBLIC_ROUTE, STEP_FREE_ROUTE }
 enum { IDLE, FETCH, DELIVER }
 const VARIANTS := ["baseline", "second_bank", "stair_link", "closed_stop"]
-const STATE_NAMES := ["scheduled", "walking_in", "queued", "riding", "stairs", "walking_out", "completed", "unreachable"]
+const STATE_NAMES := ["scheduled", "walking_in", "queued", "riding", "stairs", "walking_out", "completed", "unreachable", "escalator"]
 const FIXTURE := preload("res://morning_220.json")
+const TRANSFER_WALK_SECONDS := 4
+const MAX_ESCALATOR_FLOORS := 3
 
 class Car:
 	var bank := 0
+	var is_express := false
+	var capacity := 0
+	var speed := 0
 	var floor_index := 0
 	var previous_floor := 0
 	var target := 0
@@ -22,6 +28,14 @@ class FloorQueue:
 	var ids: Array[int] = []
 	var head := 0
 	var reserved := false
+
+class BankForecast:
+	var fleet: Array[Car] = []
+	var seats := 0
+	var speed := 1
+	var tick := -1
+	var available: Array[Vector2i] = [] # Floor and seconds until existing stops finish.
+	var pickup_seconds := {}
 
 var spec: Dictionary = FIXTURE.data
 var variant: String
@@ -40,26 +54,41 @@ var next_wave_at := 1
 var peak_active := 0
 var peak_queued := 0
 var stair_trips := 0
+var escalator_trips := 0
 var boardings := 0
+var express_bank := -1
+var express_boardings := 0
+var transfers := 0
 var counts := PackedInt32Array()
 var state := PackedInt32Array()
 var origin := PackedInt32Array()
 var destination := PackedInt32Array()
+var access := PackedByteArray()
+var arrival_mode := PackedByteArray() # State immediately before the final walk on the destination floor.
+# Original endpoints stay available through an interchange.
+var ride_from := PackedInt32Array()
+var ride_to := PackedInt32Array()
 var bank_for := PackedInt32Array()
 var started := PackedInt32Array()
 var state_since := PackedInt32Array()
 var walk_length := PackedInt32Array()
 var wait_seconds := PackedInt32Array()
 var finished_at := PackedInt32Array()
+var settled_this_tick: Array[int] = []
 var events := {}
 var floor_people: Array[Dictionary] = []
 var queues: Array[FloorQueue] = []
 var open_queues: Array[Dictionary] = []
 var bank_load := PackedInt32Array()
 var cars: Array[Car] = []
+var shared_stops := PackedInt32Array()
+var forecasts: Array[BankForecast] = []
 
-func _init(which := "baseline", fixed_seed := -1):
+func _init(which := "baseline", fixed_seed := -1, settings := {}, itinerary := []):
 	assert(which in VARIANTS)
+	if not settings.is_empty():
+		spec = FIXTURE.data.duplicate()
+		spec.merge(settings, true)
 	variant = which
 	seed_value = int(spec.seed) if fixed_seed < 0 else fixed_seed
 	floors = int(spec.floors)
@@ -74,6 +103,9 @@ func _init(which := "baseline", fixed_seed := -1):
 	state.resize(population)
 	origin.resize(population)
 	destination.resize(population)
+	if spec.has("served_stops"):
+		access.resize(population)
+		arrival_mode.resize(population)
 	bank_for.resize(population)
 	started.resize(population)
 	state_since.resize(population)
@@ -83,17 +115,43 @@ func _init(which := "baseline", fixed_seed := -1):
 	for f in floors:
 		floor_people.append({})
 	var banks := districts + int(variant == "second_bank")
+	if spec.has("express_stops"):
+		express_bank = banks
+		banks += 1
+		for f in floors:
+			if spec.served_stops[f] and spec.express_stops[f]:
+				shared_stops.append(f)
 	bank_load.resize(banks)
 	queues.resize(banks * floors * 2)
 	for b in banks:
 		open_queues.append({})
-		for slot in int(spec.cars_per_district):
+		var car_count := 1 if b == express_bank else int(spec.cars_per_district)
+		for slot in car_count:
 			var car := Car.new()
 			car.bank = b
+			car.is_express = b == express_bank
+			car.capacity = int(spec.express_capacity) if car.is_express else capacity
+			car.speed = int(spec.express_speed) if car.is_express else lift_speed
 			cars.append(car)
+	if express_bank >= 0:
+		for bank in banks:
+			forecasts.append(BankForecast.new())
+		for car in cars:
+			var forecast := forecasts[car.bank]
+			forecast.fleet.append(car)
+			forecast.seats += car.capacity
+			forecast.speed = car.speed
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value
 	for id in population:
+		if not itinerary.is_empty():
+			origin[id] = itinerary[id][0]
+			destination[id] = itinerary[id][1]
+			bank_for[id] = district(maxi(origin[id], destination[id]))
+			walk_length[id] = 3 + int(itinerary[id][2]) % 6
+			if itinerary[id].size() > 3 and not access.is_empty():
+				access[id] = int(itinerary[id][3])
+			continue
 		var traffic := rng.randi_range(0, 99)
 		var upper := rng.randi_range(1, floors - 1)
 		if traffic < 24:
@@ -112,6 +170,8 @@ func _init(which := "baseline", fixed_seed := -1):
 		destination[id] = to
 		bank_for[id] = district(maxi(from, to))
 		walk_length[id] = rng.randi_range(4, 12)
+	ride_from = origin.duplicate() if express_bank >= 0 else origin
+	ride_to = destination.duplicate() if express_bank >= 0 else destination
 
 func district(f: int) -> int:
 	return maxi(0, f - 1) / int(spec.district_height)
@@ -127,6 +187,8 @@ func set_state(id: int, next: int):
 	state[id] = next
 	counts[next] += 1
 	state_since[id] = now
+	if next == DONE or next == UNREACHABLE:
+		settled_this_tick.append(id)
 
 func schedule(id: int, tick: int):
 	if not events.has(tick):
@@ -145,15 +207,114 @@ func start_wave():
 	admitted = limit
 	peak_active = maxi(peak_active, active())
 
+func refresh_forecast(forecast: BankForecast):
+	forecast.tick = now
+	forecast.pickup_seconds.clear()
+	forecast.available.clear()
+	for car in forecast.fleet:
+		var free_floor := car.floor_index
+		var busy := maxi(0, car.ready_at - now)
+		if car.phase == FETCH:
+			busy += ceili(float(absi(car.target - free_floor)) / car.speed) + door_seconds
+			free_floor = car.target
+		elif car.phase == DELIVER:
+			var last := car.target
+			for passenger in car.riders:
+				if (ride_to[passenger] - last) * car.direction > 0:
+					last = ride_to[passenger]
+			busy += ceili(float(absi(last - free_floor)) / car.speed) + door_seconds
+			free_floor = last
+		forecast.available.append(Vector2i(free_floor,busy))
+
+func estimated_ride(bank: int, from: int, to: int) -> float:
+	var forecast := forecasts[bank]
+	if forecast.tick != now:
+		refresh_forecast(forecast)
+	var pickup: float = forecast.pickup_seconds.get(from,-1.0)
+	if pickup < 0:
+		pickup = INF
+		for car in forecast.available:
+			pickup = minf(pickup, car.y + ceilf(float(absi(from - car.x)) / forecast.speed))
+		forecast.pickup_seconds[from] = pickup
+	var ride := ceilf(float(absi(to - from)) / forecast.speed)
+	var queue_delay := float(bank_load[bank]) / maxi(1,forecast.seats) * (2.0 * ride + 2 * door_seconds)
+	return pickup + door_seconds + ride + queue_delay
+
+func route_express(id: int, from: int, to: int, local_bank: int, local_direct: bool) -> bool:
+	var express_direct: bool = spec.express_stops[from] and spec.express_stops[to]
+	if express_direct:
+		bank_for[id] = local_bank
+		if not local_direct or estimated_ride(express_bank,from,to) < estimated_ride(local_bank,from,to):
+			bank_for[id] = express_bank
+		return true
+	var local_first: bool = spec.served_stops[from] and spec.express_stops[to]
+	var express_first: bool = spec.express_stops[from] and spec.served_stops[to]
+	if not local_first and not express_first:
+		return local_direct
+	# With direct service, only compare intermediate stops along the trip.
+	# A disconnected pair can also require a return through the lobby.
+	var start := shared_stops.bsearch(mini(from,to),false) if local_direct else 0
+	var end := shared_stops.bsearch(maxi(from,to)) if local_direct else shared_stops.size()
+	if start >= end:
+		return local_direct
+	var first := local_bank if local_first else express_bank
+	var second := express_bank if local_first else local_bank
+	var best := estimated_ride(local_bank,from,to) if local_direct else INF
+	var interchange := -1
+	for i in range(start,end):
+		var hub := shared_stops[i]
+		var cost := estimated_ride(first,from,hub) + TRANSFER_WALK_SECONDS + estimated_ride(second,hub,to)
+		if cost < best:
+			best = cost
+			interchange = hub
+	if interchange < 0:
+		return local_direct
+	bank_for[id] = first
+	ride_to[id] = interchange
+	return true
+
+func escalator_seconds(from: int, to: int) -> int:
+	return 2 + 4 * absi(to-from)
+
+func connected_links(links: Array, from: int, to: int) -> bool:
+	for level in range(mini(from,to),maxi(from,to)):
+		if not links[level]:
+			return false
+	return true
+
 func join_route(id: int):
-	var from := origin[id]
+	var from := ride_from[id]
 	var to := destination[id]
-	if variant == "closed_stop" and (from == 2 or to == 2):
+	if from == to:
+		floor_people[from].erase(id)
+		exit_on_floor(id)
+		return
+	var stair_route := variant == "stair_link" and maxi(from, to) <= 2
+	var inaccessible := variant == "closed_stop" and (from == 2 or to == 2)
+	if express_bank >= 0 and from != origin[id]:
+		# At an interchange, finish the itinerary on the selected second bank.
+		stair_route = false
+		inaccessible = false
+	elif spec.has("served_stops"):
+		var distance := absi(to-from)
+		if access[id] == PUBLIC_ROUTE and distance <= MAX_ESCALATOR_FLOORS and spec.has("escalator_links") and connected_links(spec.escalator_links,from,to):
+			set_state(id,ESCALATOR)
+			escalator_trips += 1
+			schedule(id,now + escalator_seconds(from,to))
+			return
+		var lift_reaches: bool = spec.served_stops[from] and spec.served_stops[to]
+		if express_bank >= 0:
+			lift_reaches = route_express(id, from, to, district(maxi(from,to)), lift_reaches)
+		stair_route = access[id] != STEP_FREE_ROUTE and distance <= (2 if lift_reaches else 4) and connected_links(spec.stairs_above,from,to)
+		inaccessible = not stair_route and not lift_reaches
+	if inaccessible:
 		floor_people[from].erase(id)
 		set_state(id, UNREACHABLE)
 		finished_at[id] = now
 		return
-	if variant == "stair_link" and maxi(from, to) <= 2:
+	if stair_route:
+		if express_bank >= 0:
+			ride_to[id] = to
 		set_state(id, STAIRS)
 		stair_trips += 1
 		schedule(id, now + 7 * absi(to - from))
@@ -162,7 +323,7 @@ func join_route(id: int):
 	if variant == "second_bank" and bank == 0 and bank_load[districts] < bank_load[0]:
 		bank = districts
 		bank_for[id] = bank
-	var key := (bank * floors + from) * 2 + int(to > from)
+	var key := (bank * floors + from) * 2 + int(ride_to[id] > from)
 	if queues[key] == null:
 		queues[key] = FloorQueue.new()
 	var queue := queues[key]
@@ -172,6 +333,8 @@ func join_route(id: int):
 	set_state(id, QUEUED)
 
 func exit_on_floor(id: int):
+	if not arrival_mode.is_empty():
+		arrival_mode[id] = state[id]
 	set_state(id, WALK_OUT)
 	floor_people[destination[id]][id] = true
 	schedule(id, now + walk_length[id])
@@ -190,10 +353,10 @@ func oldest_queue(bank: int) -> int:
 	return best
 
 func next_drop(car: Car):
-	car.target = destination[car.riders[0]]
+	car.target = ride_to[car.riders[0]]
 	for id in car.riders:
-		if (destination[id] - car.target) * car.direction < 0:
-			car.target = destination[id]
+		if (ride_to[id] - car.target) * car.direction < 0:
+			car.target = ride_to[id]
 
 func service_car(car: Car):
 	car.previous_floor = car.floor_index
@@ -207,7 +370,7 @@ func service_car(car: Car):
 		car.assigned_queue = key
 		car.target = (key / 2) % floors
 		car.phase = FETCH
-	car.floor_index = int(move_toward(car.floor_index, car.target, lift_speed))
+	car.floor_index = int(move_toward(car.floor_index, car.target, car.speed))
 	if car.floor_index != car.target:
 		return
 	car.ready_at = now + door_seconds
@@ -215,15 +378,17 @@ func service_car(car: Car):
 		var key := car.assigned_queue
 		var queue := queues[key]
 		car.direction = 1 if key % 2 else -1
-		var load_count := mini(capacity, queue.ids.size() - queue.head)
+		var load_count := mini(car.capacity, queue.ids.size() - queue.head)
 		for i in load_count:
 			var id := queue.ids[queue.head]
 			queue.head += 1
-			floor_people[origin[id]].erase(id)
-			wait_seconds[id] = now - state_since[id]
+			floor_people[ride_from[id]].erase(id)
+			wait_seconds[id] += now - state_since[id]
 			set_state(id, RIDING)
 			car.riders.append(id)
 		boardings += load_count
+		if car.is_express:
+			express_boardings += load_count
 		bank_load[car.bank] -= load_count
 		queue.reserved = false
 		if queue.head == queue.ids.size():
@@ -236,15 +401,25 @@ func service_car(car: Car):
 	else:
 		for i in range(car.riders.size() - 1, -1, -1):
 			var id := car.riders[i]
-			if destination[id] == car.floor_index:
+			if ride_to[id] == car.floor_index:
 				car.riders.remove_at(i)
-				exit_on_floor(id)
+				if car.floor_index == destination[id]:
+					exit_on_floor(id)
+				else:
+					transfers += 1
+					ride_from[id] = car.floor_index
+					ride_to[id] = destination[id]
+					bank_for[id] = district(maxi(car.floor_index,destination[id])) if car.is_express else express_bank
+					floor_people[car.floor_index][id] = true
+					set_state(id, WALK_IN)
+					schedule(id, now + TRANSFER_WALK_SECONDS)
 		if car.riders.is_empty():
 			car.phase = IDLE
 		else:
 			next_drop(car)
 
 func tick():
+	settled_this_tick.clear()
 	if finished():
 		return
 	now += 1
@@ -257,8 +432,8 @@ func tick():
 			match state[id]:
 				WALK_IN:
 					join_route(id)
-				STAIRS:
-					floor_people[origin[id]].erase(id)
+				STAIRS, ESCALATOR:
+					floor_people[ride_from[id]].erase(id)
 					exit_on_floor(id)
 				WALK_OUT:
 					floor_people[destination[id]].erase(id)
@@ -287,9 +462,17 @@ func summary() -> Dictionary:
 	var p50 := maxi(0, ceili(waits.size() * 0.5) - 1)
 	var states := {}
 	for i in counts.size():
+		if i == ESCALATOR and not spec.has("escalator_links"):
+			continue
 		states[STATE_NAMES[i]] = counts[i]
-	return {"variant": variant, "seed": seed_value, "floors": floors, "population": population,
+	var result := {"variant": variant, "seed": seed_value, "floors": floors, "population": population,
 		"waves": wave, "ticks": now, "peak_active": peak_active, "peak_queued": peak_queued,
 		"boardings": boardings, "stair_trips": stair_trips, "states": states,
 		"wait_p50_s": waits[p50] if not waits.is_empty() else 0, "wait_p95_s": waits[p95] if not waits.is_empty() else 0,
 		"trip_p95_s": times[p95] if not times.is_empty() else 0, "digest": checksum.finish().hex_encode()}
+	if express_bank >= 0:
+		result["express_boardings"] = express_boardings
+		result["transfers"] = transfers
+	if spec.has("escalator_links"):
+		result["escalator_trips"] = escalator_trips
+	return result

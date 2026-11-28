@@ -1,0 +1,814 @@
+extends Node3D
+
+const House = preload("res://career/station_house.gd")
+const Board = preload("res://career/board.gd")
+const UI = preload("res://panel.gd")
+const Saves = preload("res://career/saves.gd")
+const Sites = preload("res://career/sites.gd")
+const SitePicker = preload("res://career/site_picker.gd")
+const Journey = preload("res://career/journey_details.gd")
+const SPEEDS := [1, 2, 4, 8]
+const TICKS_PER_SECOND := 8.0
+const DRAG_DISTANCE := 5.0
+const NIGHTFALL := 1200
+const SKIP_TO_NIGHT := 5
+const SKIP_TO_DAWN := 6
+const SKIP_TO_DOORS := 7
+const SKIP_TO_EXIT := 8
+const GALLERY := [
+	["dawn", 380, -1], ["noon", 730, 1], ["dusk", 1100, -1], ["night", 1390, 2]]
+var house = House.new()
+var board: Board
+var ui: UI
+var treasury: Label
+var calendar: Label
+var unit_name: Label
+var unit_data: Label
+var service: Label
+var status_line: Label
+var grade: Label
+var open_button: Button
+var stop_button: Button
+var stairs_button: Button
+var escalator_button: Button
+var car_button: Button
+var deck_button: Button
+var copy_button: Button
+var clear_button: Button
+var speed_button: Button
+var next_button: Button
+var express_button: Button
+var inspector_tabs: TabContainer
+var traveler_button: Button
+var traveler_details: Label
+var crew_label: Label
+var crew_down: Button
+var crew_up: Button
+var power_label: Label
+var power_button: Button
+var statement_title: Label
+var statement_names: Label
+var statement_values: Label
+var statement_note: Label
+var event_label: Label
+var credit_label: Label
+var credit_actions: HBoxContainer
+var draw_button: Button
+var repay_button: Button
+var slot: OptionButton
+var save_button: Button
+var load_button: Button
+var price: OptionButton
+var room_buttons := {}
+var selected := 4
+var speed := 1
+var debt := 0.0
+var paused := false
+var motion_time := 0.0
+var skip_phase := -1
+var drag_button := MOUSE_BUTTON_NONE
+var press_position := Vector2.ZERO
+var dragged := false
+var skip_click := false
+var note := ""
+var verification := false
+var photo_count := -1
+var photo_path := ""
+var photo_size := Vector2i.ZERO
+var gallery_dir := ""
+var gallery_index := -1
+var gallery_frames: Array = []
+var gallery_checks := {}
+var gallery_start_day := 0
+var site_picker
+var site_label: Label
+var floor_picker: SpinBox
+
+func _ready():
+	if "--verify" in OS.get_cmdline_user_args():
+		verification = true
+		var errors: Array = preload("res://career/check_day.gd").new().run()
+		print(JSON.stringify({"errors": errors, "passed": errors.is_empty()}))
+		get_tree().quit(0 if errors.is_empty() else 1)
+		return
+	board = Board.new()
+	ui = UI.new()
+	price = OptionButton.new()
+	add_child(board)
+	board.setup(house)
+	add_child(ui)
+	var root := Control.new()
+	ui.add_child(root)
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var top := PanelContainer.new()
+	root.add_child(top)
+	top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	top.offset_bottom = 68
+	top.add_theme_stylebox_override("panel",ui.skin(UI.PANEL,UI.LINE,0))
+	var bar = ui.row(top,20)
+	ui.label(bar,"  SLOP TOWER",30)
+	site_label = ui.label(bar,"Station House",22,UI.MINT)
+	ui.spacer(bar)
+	calendar = ui.label(bar,"",20)
+	ui.spacer(bar)
+	treasury = ui.label(bar,"",22,UI.MINT)
+	var camera_panel := PanelContainer.new()
+	root.add_child(camera_panel)
+	camera_panel.position = Vector2(20,86)
+	camera_panel.add_theme_stylebox_override("panel",ui.skin(UI.PANEL,UI.LINE,6))
+	var camera_tools = ui.row(camera_panel,6)
+	ui.button(camera_tools,"Fit",fit_camera).tooltip_text = "Frame the whole building  ·  Home"
+	ui.button(camera_tools,"Focus",focus_camera).tooltip_text = "Inspect the selected bay  ·  F or double-click"
+	ui.button(camera_tools,"−",button_zoom.bind(1.25)).tooltip_text = "Zoom out  ·  wheel down"
+	ui.button(camera_tools,"+",button_zoom.bind(0.8)).tooltip_text = "Zoom in  ·  wheel up"
+	ui.label(camera_tools,"Floor",16,UI.MUTED)
+	floor_picker = SpinBox.new()
+	floor_picker.min_value = 1
+	floor_picker.step = 1
+	floor_picker.custom_minimum_size.x = 80
+	floor_picker.tooltip_text = "Enter a floor number  ·  Ctrl+G"
+	camera_tools.add_child(floor_picker)
+	floor_picker.get_line_edit().text_submitted.connect(func(_text): focus_floor.call_deferred())
+	ui.button(camera_tools,"Go",focus_floor).tooltip_text = "Focus this floor  ·  Page Up / Page Down to step floors"
+	var dock := PanelContainer.new()
+	root.add_child(dock)
+	dock.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT)
+	dock.offset_left = -376
+	dock.offset_right = -22
+	dock.offset_top = -394
+	dock.offset_bottom = 394
+	dock.add_theme_stylebox_override("panel",ui.skin(UI.PANEL,UI.LINE,8))
+	var margin := MarginContainer.new()
+	for side in ["left","right","top","bottom"]:
+		margin.add_theme_constant_override("margin_"+side,8)
+	dock.add_child(margin)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation",8)
+	margin.add_child(v)
+	unit_name = ui.label(v,"",28)
+	unit_data = ui.label(v,"",17,UI.MUTED)
+	unit_data.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	unit_data.custom_minimum_size.y = 84
+	ui.rule(v)
+	inspector_tabs = TabContainer.new()
+	var tabs := inspector_tabs
+	tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	tabs.add_theme_stylebox_override("panel", ui.skin(UI.PANEL,UI.LINE,5))
+	tabs.add_theme_stylebox_override("tab_selected", ui.skin(Color("#294841"),UI.MINT.darkened(0.25),5))
+	tabs.add_theme_stylebox_override("tab_unselected", ui.skin(Color("#23363c"),UI.LINE,5))
+	v.add_child(tabs)
+	var bay := make_tab(tabs,"Bay")
+	var transit := make_tab(tabs,"Transit")
+	var tower := make_tab(tabs,"Tower")
+	var accounts := make_tab(tabs,"Accounts")
+	ui.label(bay,"Build in the selected bay",16,UI.MINT)
+	var grid := GridContainer.new()
+	grid.columns = 2
+	bay.add_child(grid)
+	for kind: String in House.ROOMS:
+		var b: Button = ui.button(grid,"%s  $%s" % [kind,House.ROOMS[kind][0]],build_room.bind(kind))
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		room_buttons[kind] = b
+	var rent_row = ui.row(bay)
+	ui.label(rent_row,"Rent",17)
+	ui.spacer(rent_row)
+	for band in House.PRICES: price.add_item(band)
+	price.add_theme_font_size_override("font_size",17)
+	rent_row.add_child(price)
+	price.item_selected.connect(change_rent)
+	clear_button = ui.button(bay,"Clear selected bay  $150",clear_room)
+	service = ui.label(transit,"",17,UI.MINT)
+	service.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	stop_button = ui.button(transit,"",change_stop)
+	stairs_button = ui.button(transit,"",build_stairs)
+	escalator_button = ui.button(transit,"",edit_escalator)
+	escalator_button.tooltip_text = "Connect the selected floor to the floor below with a pair of public escalators"
+	car_button = ui.button(transit,"Add a lift car  $2,700",buy_car)
+	express_button = ui.button(transit,"Express service",edit_express)
+	traveler_button = ui.button(transit,"Inspect traveler",inspect_next_traveler)
+	traveler_button.tooltip_text = "Cycle through travelers with I or click a person in the tower"
+	traveler_details = ui.label(transit,"",16,UI.MUTED)
+	traveler_details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	deck_button = ui.button(tower,"Build next floor  $1,300",buy_floor)
+	copy_button = ui.button(tower,"Copy selected floor",copy_floor)
+	copy_button.tooltip_text = "Rebuild this floor's rooms, rent settings and local lift stop on the next floor"
+	crew_label = ui.label(tower,"Housekeeping",16,UI.MUTED)
+	crew_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var crew_row = ui.row(tower)
+	crew_down = ui.button(crew_row,"− Crew",change_crew.bind(-1))
+	crew_up = ui.button(crew_row,"+ Crew",change_crew.bind(1))
+	power_label = ui.label(tower,"",16,UI.MUTED)
+	power_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	power_button = ui.button(tower,"Expand electrical service  $2,400",upgrade_power)
+	power_button.tooltip_text = "Add 100 kW of capacity for $85 per operating day"
+	ui.button(tower,"New tower…",choose_site)
+	site_picker = SitePicker.new()
+	add_child(site_picker)
+	site_picker.chosen.connect(new_site)
+	grade = ui.label(tower,"",16,UI.MUTED)
+	grade.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	grade.custom_minimum_size.y = 46
+	statement_title = ui.label(accounts,"",17,UI.MINT)
+	var statement = ui.row(accounts)
+	statement_names = ui.label(statement,"",16)
+	statement_names.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	statement_values = ui.label(statement,"",16)
+	statement_values.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	statement_note = ui.label(accounts,"",15,UI.MUTED)
+	statement_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	event_label = ui.label(accounts,"",15,UI.MUTED)
+	event_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	credit_label = ui.label(accounts,"",16,UI.MINT)
+	credit_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	credit_actions = ui.row(accounts,6)
+	draw_button = ui.button(credit_actions,"Draw $10,000",draw_credit)
+	repay_button = ui.button(credit_actions,"Repay $10,000",repay_credit)
+	ui.rule(v)
+	var time_row = ui.row(v,6)
+	open_button = ui.button(time_row,"Open day",clock_action)
+	open_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	open_button.tooltip_text = "Open the day, pause or resume  ·  Space"
+	speed_button = ui.button(time_row,"1×",change_speed)
+	speed_button.tooltip_text = "Change speed  ·  1, 2, 4 or 8"
+	next_button = ui.button(time_row,"Next period",next_period)
+	next_button.tooltip_text = "Run every trip up to the next departure period  ·  N"
+	var saves = ui.row(v,5)
+	slot = OptionButton.new()
+	slot.add_item("Slot A")
+	slot.add_item("Slot B")
+	saves.add_child(slot)
+	save_button = ui.button(saves,"Save",save_tower)
+	load_button = ui.button(saves,"Load",load_tower)
+	ui.button(saves,"Folder",open_folder)
+	var foot := PanelContainer.new()
+	root.add_child(foot)
+	foot.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	foot.offset_top = -60
+	foot.add_theme_stylebox_override("panel",ui.skin(UI.PANEL,UI.LINE,0))
+	var footer = ui.row(foot)
+	status_line = ui.label(footer,"",18,UI.MINT)
+	status_line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	status_line.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	ui.label(footer,"Drag / WASD to pan   ·   Wheel to zoom   ·   F11 full screen  ",15,UI.MUTED)
+	tabs.tab_changed.connect(func(_index): refresh())
+	pick(selected)
+	get_viewport().size_changed.connect(resize_camera)
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--visual-check="):
+			gallery_dir = arg.trim_prefix("--visual-check=")
+			start_gallery.call_deferred()
+		elif arg.begins_with("--photo="):
+			photo_path = arg.trim_prefix("--photo=")
+			photo_count = 0
+			house.start_day()
+			while house.clock_minute < 440: house.tick()
+			draw_scene()
+			refresh()
+			RenderingServer.frame_post_draw.connect(take_photo)
+	Engine.max_fps = 60
+
+func make_tab(tabs: TabContainer, caption: String) -> VBoxContainer:
+	var contents := VBoxContainer.new()
+	contents.name = caption
+	contents.add_theme_constant_override("separation",10)
+	tabs.add_child(contents)
+	return contents
+
+func take_photo():
+	photo_count += 1
+	if photo_count == 12:
+		var frame := get_viewport().get_texture().get_image()
+		photo_size = frame.get_size()
+		var result := frame.save_jpg(photo_path,0.92)
+		if result != OK:
+			printerr("Unable to save camera capture: ",error_string(result))
+			get_tree().quit(1)
+		elif gallery_index < 0:
+			get_tree().quit()
+		else:
+			advance_gallery.call_deferred()
+
+func start_gallery():
+	if not gallery_dir.is_absolute_path() or DirAccess.make_dir_recursive_absolute(gallery_dir) != OK or DisplayServer.get_name() == "headless":
+		printerr("Visual capture needs a writable absolute folder and a graphical display.")
+		get_tree().quit(2)
+		return
+	gallery_start_day = house.day
+	start()
+	clock_action()
+	var dawn: int = house.clock_minute
+	var pose := motion_time
+	_process(0.25)
+	gallery_checks["pause_holds_clock_and_motion"] = paused and house.clock_minute == dawn and is_equal_approx(pose,motion_time)
+	var point := get_viewport().get_visible_rect().size*Vector2(0.36,0.55)
+	var anchor := board.plane_point(point)
+	var fit := board.span
+	board.zoom_at(point,0.8)
+	board.camera_step(1.5)
+	gallery_checks["cursor_anchored_zoom"] = board.span < fit and anchor.distance_to(board.plane_point(point)) < 0.08
+	focus_camera()
+	board.camera_step(1.5)
+	var focused_span := board.span
+	fit_camera()
+	board.camera_step(1.5)
+	gallery_checks["fit_and_focus"] = focused_span < fit and is_equal_approx(fit,board.span)
+	for multiplier: int in SPEEDS:
+		set_speed(multiplier)
+		gallery_checks["speed_%dx" % multiplier] = speed == multiplier
+	set_speed(1)
+	gallery_index = 0
+	set_gallery_view()
+	RenderingServer.frame_post_draw.connect(take_photo)
+
+func set_gallery_view():
+	var target: Array = GALLERY[gallery_index]
+	while house.phase >= 0 and house.clock_minute < target[1]:
+		house.tick()
+		motion_time += 1.0/TICKS_PER_SECOND
+	if house.phase < 0:
+		printerr("Operating day ended before gallery checkpoint.")
+		get_tree().quit(2)
+		return
+	if target[2] < 0:
+		board.fit_tower(true)
+	else:
+		pick(target[2])
+		board.focus_bay()
+		board.camera_step(1.5)
+	photo_path = gallery_dir.path_join(str(target[0])+".jpg")
+	photo_count = 0
+	draw_scene()
+	refresh()
+	gallery_frames.append({"view":target[0],"day":house.day,"clock_minute":house.clock_minute,
+		"phase":house.activity(),"camera_height":board.span,"darkness":board.lighting.night,"people_drawn":board.actor_count})
+
+func advance_gallery():
+	gallery_index += 1
+	if gallery_index < GALLERY.size():
+		set_gallery_view()
+		return
+	for i in 10000:
+		if house.phase < 0: break
+		house.tick()
+	var complete: bool = house.day == gallery_start_day+1 and house.phase < 0 and not house.receipt.is_empty()
+	gallery_checks["full_operating_day"] = complete
+	complete = not gallery_checks.values().has(false)
+	var report := {"passed":complete, "renderer":RenderingServer.get_current_rendering_method(),
+		"gpu":RenderingServer.get_video_adapter_name(),"viewport":[photo_size.x,photo_size.y],
+		"controls":gallery_checks,"operating_day":house.receipt,"views":gallery_frames}
+	var file := FileAccess.open(gallery_dir.path_join("visual-check.json"),FileAccess.WRITE)
+	if file == null:
+		get_tree().quit(2)
+		return
+	file.store_string(JSON.stringify(report,"\t"))
+	file.close()
+	print(JSON.stringify(report))
+	get_tree().quit(0 if complete else 1)
+
+func choose_site():
+	if is_instance_valid(site_picker): site_picker.present(self)
+
+func new_site(site_id: String):
+	house = House.new(site_id)
+	house.set_mode(site_picker.mode_id())
+	paused = false
+	skip_phase = -1
+	speed = 1
+	debt = 0
+	motion_time = 0
+	selected = mini(4,house.floors_built*2-1)
+	board.house = house
+	board.watched_person = -1
+	inspector_tabs.current_tab = 0
+	board.highlight(selected)
+	board.rebuild()
+	board.fit_tower(true)
+	sync_floor_picker()
+	note = ""
+	draw_scene()
+	refresh()
+
+func pick(unit: int):
+	selected = unit
+	board.highlight(unit)
+	sync_floor_picker()
+	refresh()
+
+func inspect_next_traveler():
+	var person: int = Journey.next_person(house,board.watched_person)
+	if person < 0 and house.phase >= 0 and not board.visible_people.is_empty():
+		var present := board.visible_people.keys()
+		present.sort()
+		person = present[(present.find(board.watched_person)+1)%present.size()]
+	if person >= 0: inspect_traveler(person)
+
+func inspect_traveler(person: int):
+	board.watched_person = person
+	inspector_tabs.current_tab = 1
+	refresh()
+
+func refresh():
+	var kind: String = house.rooms[selected]
+	var level := int(selected/2)
+	var planning: bool = house.phase < 0
+	treasury.text = "Unlimited build budget    " if house.creative else money(house.cash)+"    "
+	var minute: int = floori(display_minute()) % 1440
+	var date_number: int = house.day + int(not planning and house.clock_minute >= 1440)
+	site_label.text = Sites.title(house.site_id)
+	calendar.text = "%s   ·   %s   %02d:%02d   ·   Day %d   ·   %s" % [Sites.season(date_number),Sites.weekday(date_number),minute/60,minute%60,date_number,house.activity()]
+	unit_name.text = "%s   ·   %02d%s" % [kind,level+1,"A" if selected%2 == 0 else "B"]
+	var info: String = house.findings[selected]
+	if kind in ["Office","Apartment","Hotel"]:
+		var daily_rate := roundi(House.ROOMS[kind][2] * House.RATE[house.rent[selected]])
+		info = "%d / %d occupied   ·   %d%% satisfied\n$%d per tenant per day\n%s" % [house.occupancy[selected],House.ROOMS[kind][1],house.satisfaction[selected],daily_rate,info]
+		if kind == "Hotel": info += "\n"+house.hotel_status(selected)
+	elif kind == "Empty": info = "Select a room type to build here."
+	elif kind == "Lobby": info = "Street entrance and transit interchange."
+	elif kind in ["Shop","Music Hall"]: info = house.venue_status(selected)
+	var utilities = house.utilities
+	var power: String = utilities.unit_status(house,selected)
+	if not power.is_empty(): info += "\n"+power
+	unit_data.text = info
+	for key: String in room_buttons:
+		room_buttons[key].text = key if house.creative else "%s  $%d" % [key,House.ROOMS[key][0]]
+		room_buttons[key].disabled = not planning or kind != "Empty" or not house.can_afford(House.ROOMS[key][0]) or not house.can_build_kind(key)
+		room_buttons[key].tooltip_text = "" if house.can_build_kind(key) else "Unlocked at rating %d" % house.room_unlock_rating(key)
+	price.disabled = not planning or kind not in ["Office","Apartment","Hotel"]
+	price.select(house.rent[selected])
+	clear_button.text = "Clear selected bay" if house.creative else "Clear selected bay  $150"
+	clear_button.disabled = not planning or selected == 0 or kind == "Empty" or not house.can_afford(150)
+	service.text = "Floor %02d transport    ·    %d lift car%s" % [level+1,house.cars,"s" if house.cars != 1 else ""]
+	stop_button.text = "Close lift stop" if house.stops[level] else ("Open lift stop" if house.creative else "Open lift stop  $250")
+	stop_button.disabled = not planning or level == 0 or (not house.stops[level] and not house.can_afford(250))
+	stairs_button.text = "Stairs connected below" if level > 0 and house.stairs[level-1] else ("Connect stairs below" if house.creative else "Connect stairs below  $450")
+	stairs_button.disabled = not planning or level == 0 or house.stairs[level-1] or not house.can_afford(450)
+	car_button.text = "Add a lift car" if house.creative else "Add a lift car  $2,700"
+	car_button.disabled = not planning or house.cars >= 3 or not house.can_afford(2700)
+	deck_button.text = "Build next floor" if house.creative else "Build next floor  $1,300"
+	deck_button.disabled = not planning or house.floors_built >= house.floor_limit() or not house.can_afford(1300)
+	var quote: int = house.copy_floor_price(level)
+	copy_button.text = "Copy selected floor" if house.creative or quote < 0 else "Copy selected floor  $%d" % quote
+	copy_button.disabled = not planning or quote < 0 or not house.can_afford(quote)
+	var transport = house.transport
+	escalator_button.text = transport.escalator_text(level)
+	if house.creative: escalator_button.text = escalator_button.text.get_slice("  $",0)
+	escalator_button.disabled = not transport.can_edit_escalator(house,level)
+	express_button.text = transport.action_text(level)
+	if house.creative: express_button.text = express_button.text.get_slice("  $",0)
+	express_button.disabled = not planning or not transport.can_edit(house,level)
+	if transport.express_stops[level]: service.text += "   ·   "+("Interchange" if house.stops[level] else "Express only")
+	if planning: board.watched_person = -1
+	traveler_button.disabled = planning or ((not house.cohort_started or house.trips.is_empty()) and board.visible_people.is_empty())
+	traveler_details.text = Journey.describe(house,board.watched_person)
+	var operations = house.operations
+	crew_label.text = "%d housekeepers   ·   $%d each per hotel day" % [operations.crew,operations.WAGE]
+	crew_down.disabled = not planning or operations.crew <= 0
+	crew_up.disabled = not planning or operations.crew >= 4
+	power_label.text = utilities.status(house)
+	power_button.text = "Expand electrical service" if house.creative else "Expand electrical service  $2,400"
+	power_button.disabled = not utilities.can_upgrade(house)
+	grade.text = house.rating_text()
+	if inspector_tabs.current_tab == 3: update_accounts()
+	open_button.text = "Open day" if planning else ("Resume" if paused and skip_phase < 0 else "Pause")
+	next_button.disabled = planning or skip_phase >= 0
+	save_button.disabled = not planning
+	load_button.disabled = not planning
+	speed_button.text = "%d×" % speed
+	if not planning:
+		var state_text: String = "Advancing to next period" if skip_phase >= 0 else ("Paused" if paused else house.activity())
+		status_line.text = "   %s    ·    %d waiting    ·    %d riding    ·    %d trips complete" % [state_text,house.sim.counts[house.sim.QUEUED],house.sim.counts[house.sim.RIDING],house.sim.counts[house.sim.DONE]]
+	else:
+		status_line.text = "   "+(house.summary if note.is_empty() else note)
+
+func money(value: int) -> String:
+	var digits := str(absi(value))
+	var split := digits.length()-3
+	while split > 0:
+		digits = digits.insert(split,",")
+		split -= 3
+	return ("−$" if value < 0 else "$")+digits
+
+func update_accounts():
+	var receipt: Dictionary = house.receipt
+	event_label.text = Sites.calendar_note(house.site_id,house.day)
+	statement_title.text = "Operating statement" if receipt.is_empty() else "Operating statement   ·   Day %d" % receipt.day
+	statement_names.text = ""
+	statement_values.text = ""
+	statement_note.text = "The first statement posts when the operating day closes."
+	if not receipt.is_empty():
+		var hotel: int = receipt.get("hotel_income",0)
+		var shops: int = receipt.get("retail_sales",0)
+		var halls: int = receipt.get("ticket_sales",0)
+		var wages: int = receipt.get("housekeeping",0)
+		var power: int = receipt.get("utility_upkeep",0)
+		var interest: int = receipt.get("interest",0)
+		var lines: Array[int] = [receipt.rents-hotel,hotel,receipt.sales-shops-halls,shops,halls,
+			-(receipt.upkeep-wages-power-interest),-wages,-power,-interest,receipt.net]
+		var amounts := PackedStringArray()
+		for amount: int in lines: amounts.append(money(amount))
+		statement_names.text = "Tenant rents\nHotel stays\nCafé sales\nShop sales\nConcert tickets\nBuilding & transport\nHousekeeping\nElectrical service\nInterest\nNet income"
+		statement_values.text = "\n".join(amounts)
+		var lost: int = receipt.get("utility_lost_sales",0)
+		statement_note.text = "Peak power cuts reduced income by %s." % money(lost) if lost else ""
+	statement_note.visible = not statement_note.text.is_empty()
+	credit_label.visible = not house.creative
+	credit_actions.visible = not house.creative
+	if not house.creative:
+		var credit = house.credit
+		credit_label.text = "Credit   %s / %s drawn\n%s interest per day" % [money(credit.principal),money(house.rating*credit.LIMIT_PER_STAR),money(credit.interest())]
+		draw_button.disabled = not credit.can_draw(house)
+		repay_button.disabled = not credit.can_repay(house)
+
+func changed(ok: bool, message: String):
+	note = message if ok else "This change is unavailable for the selected bay."
+	if ok: board.rebuild()
+	refresh()
+
+func build_room(kind: String):
+	changed(house.build_unit(selected,kind),kind+" opened.")
+
+func clear_room():
+	changed(house.demolish(selected),"Bay cleared.")
+
+func change_rent(index: int):
+	if house.set_rent(selected,index):
+		note = "Rate set to "+House.PRICES[index].to_lower()+"."
+	refresh()
+
+func change_stop():
+	changed(house.toggle_stop(selected/2),"Lift service updated.")
+
+func build_stairs():
+	changed(house.add_stair(selected/2),"Stairs connected to the floor below.")
+
+func edit_escalator():
+	changed(house.transport.edit_escalator(house,selected/2),"Escalator connection updated.")
+
+func buy_car():
+	changed(house.add_car(),"Lift car ready for the next rush.")
+
+func edit_express():
+	changed(house.transport.edit(house,selected/2),"Express service updated.")
+
+func change_crew(change: int):
+	changed(house.set_housekeeping(house.operations.crew+change),"Housekeeping crew updated.")
+
+func upgrade_power():
+	if house.utilities.upgrade(house):
+		note = "Electrical capacity increased by 100 kW."
+		refresh()
+
+func draw_credit():
+	if house.credit.draw(house):
+		note = "Drew $10,000 from the credit line."
+		refresh()
+
+func repay_credit():
+	if house.credit.repay(house):
+		note = "Repaid $10,000 of loan principal."
+		refresh()
+
+func buy_floor():
+	if house.add_floor():
+		selected = (house.floors_built-1)*2
+		board.highlight(selected)
+		changed(true,"Floor added. Choose a room and connect its transport.")
+		sync_floor_picker()
+		focus_camera()
+
+func copy_floor():
+	if house.copy_floor(selected/2):
+		selected = (house.floors_built-1)*2+selected%2
+		board.highlight(selected)
+		changed(true,"Floor copied with its rooms, rent settings and lift stop.")
+		sync_floor_picker()
+		focus_camera()
+
+func start():
+	if house.start_day():
+		board.watched_person = -1
+		note = ""
+		debt = 0
+		paused = false
+		skip_phase = -1
+		draw_scene()
+		refresh()
+
+func clock_action():
+	if house.phase < 0:
+		start()
+	elif skip_phase >= 0:
+		skip_phase = -1
+		paused = true
+		refresh()
+	else:
+		paused = not paused
+		refresh()
+
+func set_speed(multiplier: int):
+	if multiplier in SPEEDS:
+		speed = multiplier
+		refresh()
+
+func change_speed():
+	set_speed(SPEEDS[(SPEEDS.find(speed)+1)%SPEEDS.size()])
+
+func next_period():
+	if house.phase < 0 or skip_phase >= 0: return
+	if house.phase == 4:
+		skip_phase = SKIP_TO_NIGHT if house.clock_minute < NIGHTFALL else SKIP_TO_DAWN
+		if house.venues.has_show:
+			if house.night_stage == 0 and not house.cohort_started:
+				skip_phase = SKIP_TO_DOORS
+			elif house.night_stage == 0 or (house.night_stage == 1 and not house.cohort_started):
+				skip_phase = SKIP_TO_EXIT
+	else:
+		skip_phase = house.phase+int(house.cohort_started)
+	debt = 0
+	refresh()
+
+func advance_to_period():
+	var started_at := Time.get_ticks_usec()
+	while house.phase >= 0 and Time.get_ticks_usec()-started_at < 6000:
+		house.tick()
+		motion_time += 1.0/TICKS_PER_SECOND
+		var reached: bool = house.phase == skip_phase and (house.cohort_started or house.phase == 4)
+		if skip_phase == SKIP_TO_DOORS: reached = house.night_stage > 0 or house.cohort_started
+		if skip_phase == SKIP_TO_EXIT: reached = house.night_stage == 2 or (house.night_stage == 1 and house.cohort_started)
+		if reached or house.phase > skip_phase or (skip_phase == SKIP_TO_NIGHT and house.clock_minute >= NIGHTFALL):
+			skip_phase = -1
+			break
+	if house.phase < 0:
+		skip_phase = -1
+		paused = false
+	refresh()
+
+func display_minute() -> float:
+	if house.phase < 0: return float(house.clock_minute)
+	return minf(House.NEXT_DAWN,house.clock_minute+clampf(debt,0,1)*2)
+
+func draw_scene():
+	board.lighting.update_time(display_minute())
+	board.redraw_traffic(clampf(debt,0,1),motion_time)
+
+func fit_camera():
+	board.fit_tower()
+
+func focus_camera():
+	board.focus_bay()
+
+func sync_floor_picker():
+	floor_picker.max_value = house.floors_built
+	floor_picker.set_value_no_signal(int(selected/2)+1)
+
+func focus_floor():
+	select_floor(int(floor_picker.value)-1)
+	floor_picker.get_line_edit().release_focus()
+
+func select_floor(floor_index: int):
+	pick(clampi(floor_index,0,house.floors_built-1)*2+selected%2)
+	focus_camera()
+
+func button_zoom(factor: float):
+	var canvas := get_viewport().get_visible_rect().size
+	board.zoom_at(canvas*Vector2(0.385,0.5),factor)
+
+func resize_camera():
+	if is_instance_valid(board): board.apply_camera()
+
+func slot_file() -> String:
+	return "user://saves/tower-%s.json" % ("a" if slot.selected == 0 else "b")
+
+func save_tower():
+	note = "Saved day %d in %s." % [house.day,slot.get_item_text(slot.selected)] if Saves.write_slot(house,slot_file()) else "Could not save this tower."
+	refresh()
+
+func load_tower():
+	var saved = Saves.load_slot(slot_file())
+	if saved == null:
+		note = "This slot has no readable Station House save."
+	else:
+		house = saved
+		paused = false
+		skip_phase = -1
+		debt = 0
+		motion_time = 0
+		board.house = house
+		board.watched_person = -1
+		selected = mini(selected,house.floors_built*2-1)
+		board.highlight(selected)
+		board.rebuild()
+		board.fit_tower(true)
+		sync_floor_picker()
+		draw_scene()
+		note = "Loaded day %d from %s." % [house.day,slot.get_item_text(slot.selected)]
+	refresh()
+
+func open_folder():
+	var path := ProjectSettings.globalize_path("user://saves")
+	if DirAccess.make_dir_recursive_absolute(path) == OK: OS.shell_open(path)
+
+func _process(delta: float):
+	if verification or not is_instance_valid(board) or photo_count >= 0: return
+	var modal_open: bool = is_instance_valid(site_picker) and site_picker.visible
+	if not modal_open and not get_viewport().gui_get_focus_owner() is LineEdit:
+		var direction := Vector2(
+			int(Input.is_physical_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) - int(Input.is_physical_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)),
+			int(Input.is_physical_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)) - int(Input.is_physical_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)))
+		if direction != Vector2.ZERO:
+			board.goal_focus += direction.normalized()*board.goal_span*minf(delta,0.1)*0.75
+	board.camera_step(delta)
+	if modal_open: return
+	if skip_phase >= 0:
+		advance_to_period()
+	elif house.phase >= 0 and not paused:
+		debt += delta*speed*TICKS_PER_SECOND
+		motion_time += delta*speed
+		var advanced := false
+		while debt >= 1 and house.phase >= 0:
+			house.tick()
+			debt -= 1
+			advanced = true
+		if house.phase < 0: debt = 0
+		if advanced: refresh()
+	draw_scene()
+
+func _input(event: InputEvent):
+	if verification or drag_button == MOUSE_BUTTON_NONE: return
+	if event is InputEventMouseMotion:
+		if not dragged and event.position.distance_to(press_position) >= DRAG_DISTANCE:
+			dragged = true
+			board.pan_pixels(press_position,event.position)
+		elif dragged:
+			board.pan_pixels(event.position-event.relative,event.position)
+		get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton and event.button_index == drag_button and not event.pressed:
+		if drag_button == MOUSE_BUTTON_LEFT and not dragged and not skip_click:
+			var person: int = board.person_at(event.position)
+			if person >= 0:
+				inspect_traveler(person)
+			else:
+				var unit: int = board.pick_unit(event.position)
+				if unit >= 0: pick(unit)
+		drag_button = MOUSE_BUTTON_NONE
+		dragged = false
+		skip_click = false
+		get_viewport().set_input_as_handled()
+
+func _notification(what: int):
+	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		drag_button = MOUSE_BUTTON_NONE
+		dragged = false
+		skip_click = false
+
+func _unhandled_input(event: InputEvent):
+	if verification or not is_instance_valid(board) or photo_count >= 0: return
+	if event is InputEventMouseButton and event.pressed:
+		match event.button_index:
+			MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
+				var steps: float = event.factor if event.factor > 0 else 1.0
+				board.zoom_at(event.position,pow(0.80,steps if event.button_index == MOUSE_BUTTON_WHEEL_UP else -steps))
+			MOUSE_BUTTON_LEFT, MOUSE_BUTTON_MIDDLE, MOUSE_BUTTON_RIGHT:
+				press_position = event.position
+				drag_button = event.button_index
+				dragged = false
+				skip_click = false
+				if event.double_click and event.button_index == MOUSE_BUTTON_LEFT:
+					var unit: int = board.pick_unit(event.position)
+					if unit >= 0:
+						inspector_tabs.current_tab = 0
+						board.watched_person = -1
+						pick(unit)
+						focus_camera()
+						skip_click = true
+			_: return
+	elif event is InputEventMagnifyGesture:
+		board.zoom_at(event.position,1.0/maxf(0.05,event.factor))
+	elif event is InputEventPanGesture:
+		board.pan_pixels(event.position,event.position-event.delta*18)
+	elif event is InputEventKey and event.pressed and not event.echo:
+		match event.keycode:
+			KEY_SPACE: clock_action()
+			KEY_N: next_period()
+			KEY_HOME: fit_camera()
+			KEY_F: focus_camera()
+			KEY_I: inspect_next_traveler()
+			KEY_PAGEUP: select_floor(selected/2+(10 if event.ctrl_pressed else 1))
+			KEY_PAGEDOWN: select_floor(selected/2-(10 if event.ctrl_pressed else 1))
+			KEY_G:
+				if not event.ctrl_pressed: return
+				floor_picker.get_line_edit().grab_focus()
+				floor_picker.get_line_edit().select_all()
+			KEY_EQUAL, KEY_PLUS, KEY_KP_ADD: button_zoom(0.8)
+			KEY_MINUS, KEY_KP_SUBTRACT: button_zoom(1.25)
+			KEY_1, KEY_KP_1: set_speed(1)
+			KEY_2, KEY_KP_2: set_speed(2)
+			KEY_4, KEY_KP_4: set_speed(4)
+			KEY_8, KEY_KP_8: set_speed(8)
+			KEY_F11:
+				var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
+				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
+			_: return
+	else: return
+	get_viewport().set_input_as_handled()

@@ -1,0 +1,527 @@
+extends RefCounted
+const Transit = preload("res://simulation.gd")
+const Sites = preload("res://career/sites.gd")
+const HotelService = preload("res://career/operations.gd")
+const Transport = preload("res://career/transport.gd")
+const Growth = preload("res://career/growth.gd")
+const Venues = preload("res://career/venues.gd")
+const Credit = preload("res://career/credit.gd")
+const Utilities = preload("res://career/utilities.gd")
+const LEVELS := Growth.MAX_LEVELS
+const PHASES := ["Morning arrivals", "Lunch at the café", "Back to work", "Evening departures", "Overnight"]
+const DEPARTURES := [420, 705, 795, 1040]
+const DAWN := 360
+const NEXT_DAWN := 1800
+const ROOMS := {
+	"Office": [3200, 18, 58, 80],
+	"Apartment": [2600, 10, 82, 65],
+	"Café": [1900, 0, 0, 70],
+	"Hotel": [4000, 14, 95, 150],
+	"Shop": Venues.SHOP_ROOM,
+	"Music Hall": Venues.HALL_ROOM}
+const PRICES := ["Value", "Standard", "Premium"]
+const RATE := [0.78, 1.0, 1.30]
+var rooms: Array[String] = []
+var rent := PackedInt32Array()
+var occupancy := PackedInt32Array()
+var satisfaction := PackedInt32Array()
+var findings: Array[String] = []
+var stops: Array[bool] = []
+var stairs: Array[bool] = []
+var floors_built := 3
+var cars := 1
+var cash := 16500
+var day := 1
+var rating := 1
+var phase := -1
+var clock_minute := DAWN
+var cohort_started := false
+var sim
+var trips: Array = []
+var home := PackedInt32Array()
+var current_unit := PackedInt32Array()
+var visits := PackedInt32Array()
+var wait_total := PackedInt32Array()
+var attempted := PackedInt32Array()
+var missed := PackedInt32Array()
+var summary := "Plan the morning, then open the station."
+var receipt := {}
+var site_id := "interchange"
+var creative := false
+var operations := HotelService.new(LEVELS * 2)
+var transport := Transport.new(LEVELS)
+var venues := Venues.new()
+var credit := Credit.new()
+var utilities := Utilities.new()
+var night_stage := 0
+var crew_by_person := {}
+var visitor_by_person := {}
+var evening_guest_start := 0
+var service_misses := 0
+var visitor_misses := 0
+var visitor_sales := 0
+var visitor_purchases := PackedInt32Array()
+
+func _init(site := "interchange"):
+	site_id = site if site in Sites.IDS else "interchange"
+	rooms.resize(LEVELS * 2)
+	rooms.fill("Empty")
+	findings.resize(rooms.size())
+	findings.fill("No journeys recorded yet.")
+	rent.resize(rooms.size())
+	rent.fill(1)
+	occupancy.resize(rooms.size())
+	satisfaction.resize(rooms.size())
+	satisfaction.fill(75)
+	stops.resize(LEVELS)
+	stairs.resize(LEVELS)
+	for f in floors_built:
+		stops[f] = true
+	rooms[0] = "Lobby"
+	rooms[1] = "Café"
+	rooms[2] = "Apartment"
+	rooms[4] = "Office"
+	rooms[5] = "Office"
+	occupancy[2] = 8
+	occupancy[4] = 15
+	occupancy[5] = 15
+	Sites.configure(self, site_id)
+	sim = make_transit([])
+
+func make_transit(itinerary: Array):
+	var grade := 4 if creative else rating-1
+	var settings := {"floors": LEVELS, "population": itinerary.size(), "wave_size": maxi(1, itinerary.size()),
+		"district_height": LEVELS, "cars_per_district": cars, "car_capacity": Growth.LOCAL_SEATS[grade],
+		"floors_per_second": 1, "door_seconds": 3, "served_stops": stops, "stairs_above": stairs}
+	transport.configure(settings)
+	if transport.built(): settings.express_capacity = Growth.EXPRESS_SEATS[grade]
+	return Transit.new("baseline", 4061, settings, itinerary)
+
+func set_mode(mode: String):
+	creative = mode in ["creative","example"]
+	if mode == "example": Growth.example(self)
+	else: sim = make_transit([])
+
+func can_afford(cost: int) -> bool:
+	return creative or cash >= cost
+
+func floor_limit() -> int:
+	return LEVELS if creative else int(Growth.LIMITS[rating-1])
+
+func rating_text() -> String:
+	return Growth.next_goal(self)
+
+func can_build_hotel() -> bool:
+	return can_build_kind("Hotel")
+
+func room_unlock_rating(kind: String) -> int:
+	match kind:
+		"Shop", "Hotel": return 2
+		"Music Hall": return 3
+	return 1
+
+func can_build_kind(kind: String) -> bool:
+	return ROOMS.has(kind) and (creative or rating >= room_unlock_rating(kind))
+
+func purchase(cost: int) -> bool:
+	if phase != -1 or not can_afford(cost):
+		return false
+	if not creative: cash -= cost
+	return true
+
+func build_unit(unit: int, kind: String) -> bool:
+	if unit <= 0 or unit >= floors_built * 2 or rooms[unit] != "Empty" or not ROOMS.has(kind):
+		return false
+	if not can_build_kind(kind):
+		return false
+	if not purchase(ROOMS[kind][0]):
+		return false
+	rooms[unit] = kind
+	occupancy[unit] = 0 if kind == "Hotel" else ceili(ROOMS[kind][1] * 0.55)
+	operations.dirty[unit] = 0
+	rent[unit] = 1
+	satisfaction[unit] = 70
+	findings[unit] = "Newly opened."
+	return true
+
+func demolish(unit: int) -> bool:
+	if unit <= 0 or unit >= floors_built * 2 or rooms[unit] == "Empty" or not purchase(150):
+		return false
+	rooms[unit] = "Empty"
+	occupancy[unit] = 0
+	operations.dirty[unit] = 0
+	venues.records.erase(unit)
+	findings[unit] = "Available to build."
+	return true
+
+func add_floor() -> bool:
+	if floors_built >= floor_limit() or not purchase(1300):
+		return false
+	floors_built += 1
+	return true
+
+func copy_floor_price(f: int) -> int:
+	if f <= 0 or f >= floors_built or floors_built >= floor_limit(): return -1
+	var cost := 1300 + (250 if stops[f] else 0)
+	for unit in range(f*2,f*2+2):
+		var kind := rooms[unit]
+		if kind != "Empty":
+			if not can_build_kind(kind): return -1
+			cost += int(ROOMS[kind][0])
+	return cost
+
+func copy_floor(f: int) -> bool:
+	var cost := copy_floor_price(f)
+	if cost < 0 or not purchase(cost): return false
+	var new_floor := floors_built
+	floors_built += 1
+	stops[new_floor] = stops[f]
+	for bay in 2:
+		var source := f*2+bay
+		var dest := new_floor*2+bay
+		var kind := rooms[source]
+		rooms[dest] = kind
+		rent[dest] = rent[source]
+		if ROOMS.has(kind):
+			occupancy[dest] = 0 if kind == "Hotel" else ceili(ROOMS[kind][1]*0.55)
+			satisfaction[dest] = 70
+			findings[dest] = "Newly opened."
+	return true
+
+func toggle_stop(f: int) -> bool:
+	if f <= 0 or f >= floors_built or not purchase(0 if stops[f] else 250):
+		return false
+	stops[f] = not stops[f]
+	return true
+
+func add_stair(f: int) -> bool:
+	if f < 1 or f >= floors_built or stairs[f-1] or not purchase(450):
+		return false
+	stairs[f-1] = true
+	return true
+
+func add_car() -> bool:
+	if cars >= 3 or not purchase(2700):
+		return false
+	cars += 1
+	return true
+
+func set_rent(unit: int, band: int) -> bool:
+	if phase != -1 or unit < 0 or unit >= rooms.size() or rooms[unit] not in ["Office", "Apartment", "Hotel"] or band < 0 or band > 2:
+		return false
+	rent[unit] = band
+	return true
+
+func set_housekeeping(count: int) -> bool:
+	if phase != -1 or count < 0 or count > HotelService.MAX_CREW:
+		return false
+	operations.crew = count
+	return true
+
+func hotel_status(unit: int) -> String:
+	if unit < 0 or unit >= rooms.size() or rooms[unit] != "Hotel": return ""
+	return operations.status(self, unit)
+
+func venue_status(unit: int) -> String:
+	return venues.status(self,unit)
+
+func person_role(person: int) -> String:
+	if crew_by_person.has(person): return "Housekeeper"
+	if visitor_by_person.has(person): return "Visitor"
+	match venues.kind_for_person(person):
+		"Shop": return "Shopper"
+		"Music Hall": return "Concertgoer"
+	if person < 0 or person >= home.size(): return "Traveler"
+	match rooms[home[person]]:
+		"Hotel": return "Hotel guest"
+		"Office": return "Office worker"
+		"Apartment": return "Resident"
+	return "Traveler"
+
+func mobility_for(person: int) -> int:
+	if person < 0 or person >= home.size() or crew_by_person.has(person): return Transit.GENERAL_ROUTE
+	if visitor_by_person.has(person) or venues.destinations.has(person): return Transit.PUBLIC_ROUTE
+	var kind := rooms[home[person]]
+	if kind == "Hotel": return Transit.STEP_FREE_ROUTE
+	if kind == "Office" and phase in [1,2]: return Transit.PUBLIC_ROUTE
+	return Transit.GENERAL_ROUTE
+
+func start_day() -> bool:
+	if phase != -1:
+		return false
+	visits.resize(rooms.size())
+	visits.fill(0)
+	visitor_purchases.resize(rooms.size())
+	visitor_purchases.fill(0)
+	wait_total.resize(rooms.size())
+	wait_total.fill(0)
+	attempted.resize(rooms.size())
+	attempted.fill(0)
+	missed.resize(rooms.size())
+	missed.fill(0)
+	home.clear()
+	current_unit.clear()
+	crew_by_person.clear()
+	visitor_by_person.clear()
+	service_misses = 0
+	visitor_misses = 0
+	visitor_sales = 0
+	for unit in range(floors_built * 2):
+		for person in occupancy[unit]:
+			if rooms[unit] != "Hotel" and not Sites.attends(site_id, day, rooms[unit], person):
+				continue
+			home.append(unit)
+			current_unit.append(unit if rooms[unit] in ["Apartment","Hotel"] else 0)
+	operations.assign_workers(self)
+	for worker in operations.crew:
+		var target := operations.assigned_unit[worker]
+		if target >= 0:
+			crew_by_person[home.size()] = worker
+			home.append(target)
+			current_unit.append(0)
+	var cafes: Array[int] = []
+	for unit in range(floors_built * 2):
+		if rooms[unit] == "Café": cafes.append(unit)
+	if not cafes.is_empty():
+		for i in Sites.visitors(site_id,day):
+			var cafe := cafes[(day+i)%cafes.size()]
+			visitor_by_person[home.size()] = cafe
+			home.append(cafe)
+			current_unit.append(0)
+	venues.prepare(self)
+	evening_guest_start = home.size()
+	night_stage = 0
+	phase = 0
+	utilities.begin_day(self)
+	clock_minute = DAWN
+	cohort_started = false
+	trips.clear()
+	sim = make_transit([])
+	return true
+
+func activity() -> String:
+	if phase < 0: return "Planning"
+	if phase == 4:
+		if venues.has_show:
+			if night_stage == 0 and cohort_started: return "Concert arrivals"
+			if night_stage == 1: return "Audience departures" if cohort_started else "Evening performance"
+		return "Overnight" if clock_minute >= 1200 else "Evening at home"
+	if cohort_started: return PHASES[phase]
+	return ["Before opening", "Morning at work", "Lunch service", "Afternoon at work"][phase]
+
+func nearest_cafe(unit: int) -> int:
+	var best := -1
+	for i in range(floors_built * 2):
+		if rooms[i] == "Café" and (best == -1 or absi(i / 2 - unit / 2) < absi(best / 2 - unit / 2)):
+			best = i
+	return best
+
+func begin_phase():
+	cohort_started = true
+	trips = []
+	var itinerary: Array = []
+	if phase == 3:
+		for unit in range(floors_built * 2):
+			if rooms[unit] == "Hotel":
+				for i in operations.reserve(self, unit):
+					home.append(unit)
+					current_unit.append(0)
+	for person in home.size():
+		var unit := home[person]
+		var kind := rooms[unit]
+		var source := current_unit[person]
+		var target := source
+		if venues.destinations.has(person):
+			target = venues.target(person,source,phase,night_stage)
+		elif crew_by_person.has(person):
+			if phase == 0: target = unit
+			elif phase == 3: target = 0
+		elif visitor_by_person.has(person):
+			if phase == 0: target = unit
+			elif phase == 1: target = 0
+		elif kind == "Hotel":
+			if phase == 0: target = 0
+			elif phase == 3 and person >= evening_guest_start: target = unit
+		else:
+			match phase:
+				0:
+					if kind == "Office": target = unit
+					if kind == "Apartment": target = 0
+				1:
+					if kind == "Office" and source == unit and person % 5 != 0:
+						var cafe := nearest_cafe(unit)
+						if cafe != -1: target = cafe
+				2:
+					if kind == "Office" and rooms[source] == "Café": target = unit
+				3:
+					target = 0 if kind == "Office" else unit
+		if source == target:
+			continue
+		trips.append([person, source, target])
+		itinerary.append([source / 2, target / 2, person, mobility_for(person)])
+	var old = sim
+	sim = make_transit(itinerary)
+	if old != null:
+		for i in mini(old.cars.size(), sim.cars.size()):
+			sim.cars[i].floor_index = old.cars[i].floor_index
+			sim.cars[i].previous_floor = old.cars[i].floor_index
+
+func tick():
+	if phase < 0:
+		return
+	clock_minute = mini(NEXT_DAWN, clock_minute + 2)
+	operations.clean(self)
+	if phase == 4 and (not venues.has_show or night_stage == 2):
+		if clock_minute >= NEXT_DAWN: settle()
+		return
+	if not cohort_started:
+		var departure: int
+		if phase == 4: departure = Venues.DOORS if night_stage == 0 else Venues.ENCORE_END
+		else: departure = DEPARTURES[phase]
+		if clock_minute < departure: return
+		begin_phase()
+	# Larger buildings cover more lift travel per clock interval. Every substep
+	# still uses the same FIFO dispatcher, door dwell and recorded traveler states.
+	var ticks_per_interval := maxi(1, ceili(floors_built/12.0))
+	for step in ticks_per_interval:
+		if sim.finished(): break
+		sim.tick()
+		register_arrivals()
+	if sim.finished():
+		if phase == 4: night_stage += 1
+		else: phase += 1
+		cohort_started = false
+
+func register_arrivals():
+	# Record each check-in or checkout when that traveler reaches the
+	# destination. A busy lift elsewhere must not hold today's cleaning jobs.
+	for id: int in sim.settled_this_tick:
+		var trip: Array = trips[id]
+		var person: int = trip[0]
+		var unit := home[person]
+		var reached: bool = sim.state[id] == sim.DONE
+		if reached: current_unit[person] = trip[2]
+		if venues.destinations.has(person):
+			venues.complete(person,trip[2],reached,clock_minute)
+			continue
+		if crew_by_person.has(person):
+			if not reached: service_misses += 1
+			operations.on_site[crew_by_person[person]] = int(phase == 0 and reached)
+			continue
+		if visitor_by_person.has(person):
+			if not reached: visitor_misses += 1
+			elif phase == 0:
+				visits[unit] += 1
+				visitor_purchases[unit] += 1
+				visitor_sales += 14
+			continue
+		attempted[unit] += 1
+		if rooms[unit] == "Hotel":
+			if phase == 0 and reached: operations.checkout(self,unit)
+			elif phase == 3: operations.checkin(self,unit,reached)
+		if not reached:
+			missed[unit] += 1
+			continue
+		wait_total[unit] += sim.wait_seconds[id]
+		if phase == 1 and rooms[trip[2]] == "Café":
+			visits[trip[2]] += 1
+
+func settle():
+	var rents := 0
+	var trade := 0
+	var utility_loss := 0
+	var visitor_receipts := 0
+	var wages := operations.wages(self)
+	var upkeep: int = floors_built * 58 + cars * 110 + wages + transport.upkeep() + credit.interest() + utilities.upkeep()
+	var hotel_income := 0
+	for connected in stairs:
+		if connected: upkeep += 8
+	var quality_total := 0
+	var leased := 0
+	var lost := service_misses + visitor_misses
+	var population := 0
+	for unit in range(floors_built * 2):
+		var kind := rooms[unit]
+		if not ROOMS.has(kind):
+			continue
+		upkeep += ROOMS[kind][3]
+		if Venues.CAPACITY.has(kind):
+			var gross := venues.gross(unit)
+			var collected := utilities.collected(unit,gross)
+			venues.records[unit].proceeds = collected
+			utility_loss += gross-collected
+			trade += collected
+			findings[unit] = venues.result(unit)
+			continue
+		if kind == "Café":
+			var gross := visits[unit]*14
+			var collected := utilities.collected(unit,gross)
+			utility_loss += gross-collected
+			trade += collected
+			if visits[unit] > 0:
+				visitor_receipts += roundi(float(collected)*visitor_purchases[unit]/visits[unit])
+			findings[unit] = "%d paying visits" % visits[unit]
+			continue
+		var duration := wait_total[unit] / maxi(1, attempted[unit] - missed[unit])
+		var failures := float(missed[unit]) / maxi(1, attempted[unit])
+		var noise := 8 if kind != "Office" and rooms[unit ^ 1] == "Café" else 0
+		var show_noise := venues.noise(unit,rooms)
+		var score := clampi(roundi(92 - duration * 0.9 - failures * 85 - (rent[unit] - 1) * 14 - noise - show_noise - utilities.quality_loss(unit)), 0, 100)
+		if kind == "Hotel":
+			var refusal_ratio := float(operations.denied[unit]) / maxi(1, operations.requesting[unit])
+			score = maxi(0, score - roundi(30 * refusal_ratio))
+		satisfaction[unit] = score
+		quality_total += score
+		leased += 1
+		if kind == "Hotel":
+			var gross := roundi(operations.arrived[unit] * ROOMS[kind][2] * RATE[rent[unit]])
+			var nightly := utilities.collected(unit,gross)
+			utility_loss += gross-nightly
+			hotel_income += nightly
+			rents += nightly
+			population += occupancy[unit]
+			lost += missed[unit]
+			findings[unit] = "%d checked in · %d cleaned · %d turned away" % [operations.arrived[unit],operations.cleaned[unit],operations.denied[unit]+operations.route_losses[unit]]
+			if show_noise: findings[unit] += " · late music −%d" % show_noise
+			continue
+		var gross := roundi(occupancy[unit] * ROOMS[kind][2] * RATE[rent[unit]] * (1.0 - failures))
+		var collected := utilities.collected(unit,gross)
+		utility_loss += gross-collected
+		rents += collected
+		var change := 0
+		if score >= 86: change = 2
+		elif score >= 72: change = 1
+		elif score < 48: change = -3
+		if rent[unit] == 0 and score >= 60: change += 1
+		var previous := occupancy[unit]
+		occupancy[unit] = clampi(previous + change, 0, ROOMS[kind][1])
+		population += occupancy[unit]
+		lost += missed[unit]
+		findings[unit] = "%d s mean wait · %d missed trips" % [duration, missed[unit]]
+		var difference := occupancy[unit] - previous
+		if difference > 0: findings[unit] += " · %d moved in" % difference
+		if difference < 0: findings[unit] += " · %d moved out" % -difference
+		if noise: findings[unit] += " · café noise"
+		if show_noise: findings[unit] += " · late music −%d" % show_noise
+	var venue_totals := venues.totals()
+	lost += venue_totals.venue_unreachable
+	visitor_sales = visitor_receipts
+	var net := rents + trade - upkeep
+	cash += net
+	var average := quality_total / maxi(1, leased)
+	rating = Growth.earned(rating,population,average,net,floors_built)
+	receipt = {"day":day, "rents":rents,"sales":trade,"upkeep":upkeep,"net":net,"quality":average,"unreachable":lost,"population":population}
+	receipt.merge(venue_totals)
+	receipt.merge({"hotel_income":hotel_income,"housekeeping":wages,"interest":credit.interest(),
+		"utility_upkeep":utilities.upkeep(),"utility_lost_sales":utility_loss,"hotel_checkins":0,
+		"hotel_checkouts":0,"hotel_cleaned":0,"hotel_denied":0,"hotel_unreachable":0,"visitor_sales":visitor_sales})
+	for unit in range(floors_built*2):
+		receipt.hotel_checkins += operations.arrived[unit]
+		receipt.hotel_checkouts += operations.departed[unit]
+		receipt.hotel_cleaned += operations.cleaned[unit]
+		receipt.hotel_denied += operations.denied[unit]
+		receipt.hotel_unreachable += operations.route_losses[unit]
+	summary = "Day %d closed   ·   Rent $%d   ·   Sales $%d   ·   Upkeep $%d   ·   Net $%d" % [day, rents, trade, upkeep, net]
+	day += 1
+	phase = -1
+	clock_minute = DAWN

@@ -32,3 +32,11 @@ The extracted release build completed both 1080p rushes on the i5-4690K and GTX 
 ## November 28, 2026 · Career gameplay direction
 
 The owner identified *SimTower* and *Yoot Tower* as references for the management loop. The updated first playable follows a tower through morning arrivals, lunch trade, closing time and the next leasing decision. Room placement, rent, traffic, tenant satisfaction and tower rating connect to visible people and individual units. Original sites give the player different demand patterns. [Production plan](production-plan.md)
+
+## November 28, 2026 · Station House 0.2.0
+
+Station House and Harbour Market now run a full operating day. Travelers commute, buy lunch, work a cleaning shift, shop, book a room or attend an evening concert. Local and express cars keep passengers through a physical interchange. Paired escalators handle short public journeys. Hotel guests with luggage need a lift.
+
+The first career test started with the ordinary three-floor tower and its starting funds. It earned five stars by expanding rooms, improving lift and stair service, choosing rents and supplying electricity. It saved enough operating income to construct floor 220, then saved, reloaded and delivered workers to a new office there. A second fixture at Harbour Market sold 30 concert tickets. Closing the venue connections cost the tower its shop and ticket sales. [Growth and save regression](../benchmark/career/check_growth.gd) · [Venue regression](../benchmark/career/check_venues.gd)
+
+The cutaway uses original furnishings, animated occupants, moving sun and moon shadows, and local room lighting. The camera supports pointer-anchored zoom, drag, room focus and floor-number navigation. Clock controls pause, change speed or advance a period while preserving the same tenant journeys and daily accounts. The Windows build and public download run financial, transport, calendar and interaction regressions. [Coverage and open work](gameplay-parity.md)

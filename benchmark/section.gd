@@ -22,9 +22,9 @@ var stair_geometry: MultiMeshInstance3D
 var closed_sign: Label3D
 var people := MultiMeshInstance3D.new()
 var car_mesh := MultiMeshInstance3D.new()
-var markers := MultiMeshInstance3D.new()
-var selected_band := MeshInstance3D.new()
-var sun := DirectionalLight3D.new()
+var markers: MultiMeshInstance3D
+var selected_band: MeshInstance3D
+var sun: DirectionalLight3D
 var selection := 0
 var view_name := "Lobby"
 var span := 37.0
@@ -60,6 +60,9 @@ func batch(parts: Array, parent: Node) -> MultiMeshInstance3D:
 
 func build(model):
 	sim = model
+	sun = DirectionalLight3D.new()
+	markers = MultiMeshInstance3D.new()
+	selected_band = MeshInstance3D.new()
 	surface.vertex_color_use_as_albedo = true
 	surface.roughness = 0.9
 	cube.material = surface

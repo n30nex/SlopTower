@@ -1,0 +1,13 @@
+# Station House 0.2.0
+
+Build a tower above a commuter station or run a hotel by Harbour Market. Open for the day, follow tenants to work and lunch, watch the evening audience arrive, and decide which improvement to buy with tomorrow's cash.
+
+- **Career and creative play.** Start with a three- or four-floor building, earn five ratings and unlock a 220-floor permit. Copy a floor's room layout, rent settings and local stop. Creative also includes a furnished 220-floor example you can inspect and change immediately.
+- **People and businesses.** Offices, apartments, cafés, hotels, shops and music halls have different schedules and financial consequences. Housekeepers must reach vacated rooms before new guests can book them. Evening ticket sales depend on seats and arrivals. Click a person to inspect their trip or a bay to see why its business gained or lost income.
+- **Sites and seasons.** Four 28-day seasons change commuter attendance, waterfront shopping and room demand. The Interchange Design Fair and Harbour Book Fair bring extra visitors who have to reach the building's businesses.
+- **Transport.** Buy cars, connect stairs or paired escalators, and select local and express stops. Travelers can change banks at an upper-floor interchange. Both queue waits belong to the same traveler. Public escalators relieve short commercial trips. Hotel guests with luggage need a step-free route.
+- **Building accounts.** Set rents and hotel rates, budget for housekeeping and draw a construction loan to finance expansion. Power shortfalls affect identifiable upper floors, cut income and reduce satisfaction. Buy supply capacity and check the next day's figures.
+- **Camera, light and motion.** Drag or use WASD to pan. Wheel or pinch to zoom around the pointer, double-click a bay to focus, use Ctrl+G to jump to a floor, and press Home to frame the tower. Moving sunlight, moonlight, shadows and room lamps follow the clock. Up close, travelers walk, ride, climb, work, dine, clean, browse and attend performances.
+- **Time and saves.** Space opens, pauses and resumes the operating day. Choose 1×, 2×, 4× or 8× and press N for the next period. Save at dawn in either of two slots. Open the save folder to share a tower offline.
+
+Extract the entire **Windows x64 ZIP** and run **SlopTower.exe**. The game uses Godot's Vulkan Forward+ renderer by default. The source contains a feature-by-feature [gameplay comparison](https://github.com/n30nex/SlopTower/blob/main/docs/gameplay-parity.md) and a separate [220-floor crowd benchmark](https://github.com/n30nex/SlopTower/releases/tag/transit-lab-v0.1.0).

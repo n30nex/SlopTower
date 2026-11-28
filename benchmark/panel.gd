@@ -20,7 +20,7 @@ var plot
 var presets := {}
 var speed_button: Button
 var capture_button: Button
-var scenario := OptionButton.new()
+var scenario: OptionButton
 var folder_button: Button
 var speed_controls: Array[Button] = []
 var last_plot_tick := -1
@@ -81,6 +81,7 @@ func rule(parent: Control):
 
 func build(host):
 	app = host
+	scenario = OptionButton.new()
 	var root := Control.new()
 	add_child(root)
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)

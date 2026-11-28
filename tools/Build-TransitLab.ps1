@@ -1,13 +1,27 @@
 param(
     [Parameter(Mandatory = $true)][string] $Godot,
-    [string] $OutputDirectory = (Join-Path $PSScriptRoot '..\dist')
+    [string] $OutputDirectory = (Join-Path $PSScriptRoot '..\dist'),
+    [string] $ProjectDirectory = (Join-Path $PSScriptRoot '..\benchmark'),
+    [ValidateSet('TransitLab','StationHouse')][string] $Preview = 'TransitLab'
 )
 $ErrorActionPreference = 'Stop'
 $editor = (Resolve-Path -LiteralPath $Godot).Path
-$root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
-$project = Join-Path $root 'benchmark'
+$project = (Resolve-Path -LiteralPath $ProjectDirectory).Path
 $outPath = [IO.Path]::GetFullPath($OutputDirectory)
 $pkgName = 'SlopTower-TransitLab-0.1.0-Windows-x64'
+$readme = 'Readme-Windows.txt'
+$members = @('SlopTower.exe','SlopTower.pck','README.txt','Godot-Licenses.txt')
+if ($Preview -eq 'StationHouse') {
+    $pkgName = 'SlopTower-StationHouse-0.2.0-Windows-x64'
+    $readme = 'Readme-StationHouse.txt'
+} else {
+    $members += 'Measure-Transit.ps1'
+    # The benchmark and career have separate main scenes and separate release payloads.
+    $labStage = Join-Path $PSScriptRoot ('..\build\lab-project-' + [Guid]::NewGuid().ToString('N'))
+    [IO.Directory]::CreateDirectory($labStage) | Out-Null
+    Get-ChildItem -LiteralPath $project -File | Copy-Item -Destination $labStage
+    $project = (Resolve-Path -LiteralPath $labStage).Path
+}
 $packageDir = Join-Path $outPath $pkgName
 [IO.Directory]::CreateDirectory($packageDir) | Out-Null
 $exePath = Join-Path $packageDir 'SlopTower.exe'
@@ -30,8 +44,10 @@ $json = $verification | Where-Object { $_.StartsWith('{"errors"') } | Select-Obj
 if (-not $json -or -not ($json | ConvertFrom-Json).passed) { throw 'The packaged regression suite did not pass.' }
 $notices = Join-Path $packageDir 'Godot-Licenses.txt'
 $null = Invoke-Godot -GameArgs @('--headless','--path',$project,'--script',(Join-Path $PSScriptRoot 'write-licenses.gd'),'--',$notices)
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Readme-Windows.txt') -Destination (Join-Path $packageDir 'README.txt')
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Measure-Transit.ps1') -Destination $packageDir
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot $readme) -Destination (Join-Path $packageDir 'README.txt')
+if ($Preview -eq 'TransitLab') {
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Measure-Transit.ps1') -Destination $packageDir
+}
 # List package members explicitly so previous local captures cannot enter the download.
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -39,7 +55,7 @@ $zipPath = Join-Path $outPath "$pkgName.zip"
 $tempZip = "$zipPath.$([Guid]::NewGuid().ToString('N')).tmp"
 $archive = [IO.Compression.ZipFile]::Open($tempZip, [IO.Compression.ZipArchiveMode]::Create)
 try {
-    foreach ($file in 'SlopTower.exe','SlopTower.pck','README.txt','Measure-Transit.ps1','Godot-Licenses.txt') {
+    foreach ($file in $members) {
         $entry = $archive.CreateEntry($file, [IO.Compression.CompressionLevel]::Optimal)
         $entry.LastWriteTime = [DateTimeOffset]::new(2026,11,28,0,0,0,[TimeSpan]::Zero)
         $source = [IO.File]::OpenRead((Join-Path $packageDir $file))
