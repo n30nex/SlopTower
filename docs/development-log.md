@@ -1,0 +1,22 @@
+# Development log
+
+## November 28, 2026 · Project kickoff
+
+The owner requested an original modern tower management game, self-produced assets using ImageGen and other suitable tools, a GitHub repository on their account, and documentation from discovery through release. The working project name is SlopTower.
+
+| Interview decision | Owner’s direction | Design consequence |
+| --- | --- | --- |
+| What causes the lobby problem? | An elevator or stair logistics issue. | Make trip diagnosis and both forms of vertical travel part of the first playable build. |
+| What does late game look like? | A 200-plus-floor megatower where moving crowds is the challenge. | Test the population and rendering budgets early with a tall representative tower. |
+| What does a room look like up close? | A 3D architectural diorama with materials, shadows, and depth. | Build a modular 3D kit and generate original artwork for its surfaces and visual direction. |
+| How deep can the player build? | One room deep, with all rooms visible from the side. | Use a side-on cutaway and preserve the readability of the whole floor. |
+| Who controls the cars? | The player places shafts and chooses stops. The dispatcher handles the cars. | Expose service patterns and wait times. Keep the scheduling logic in the simulation. |
+| What gives the tower purpose? | An open-ended financial career and a separate creative mode. | Share the placement and traffic rules between modes and distinguish their financial rules. |
+| Which other systems deserve depth? | Finances and leasing, hospitality and retail, and building operations. | Tie all three to travel and test them together with a hotel check-in scenario. |
+| Where is the tower? | A dense modern international city with neon, transit, and nightlife. | Build an original transit district with distinct morning, evening, and late-night demand. |
+| Who can follow the project? | Public from day one. | Publish the design and development record on the owner’s GitHub account. |
+| How do players get it? | Free downloadable Windows game on GitHub. | Qualify a portable Windows package and publish it with the corresponding source tag. |
+| How do players share? | Solo offline, with save files they can share. | Validate self-contained saves on a second offline installation. |
+| How does the player manage staff? | Budgets, crew capacity, and locations, with automatic job assignments. | Track the service backlog and travel times for cleaning, maintenance, and supply jobs. |
+
+Created the public [n30nex/SlopTower repository](https://github.com/n30nex/SlopTower) with `main` as the default branch. The reference hardware profile is an Intel Core i5-4690K and GeForce GTX 1060 6 GB. The [production plan](production-plan.md) proposes a 12-floor first playable and a separate 220-floor performance test.
