@@ -1,11 +1,27 @@
 extends RefCounted
 const House = preload("res://career/station_house.gd")
+const Plan = preload("res://career/floor_plan.gd")
+
+static func unit_state(h, unit: int) -> Array:
+	return [h.rooms[unit],h.rent[unit],h.occupancy[unit],h.satisfaction[unit],h.findings[unit]]
 
 static func snapshot(h) -> Dictionary:
 	var units := []
 	for i in range(h.floors_built * 2):
-		units.append([h.rooms[i], h.rent[i], h.occupancy[i], h.satisfaction[i], h.findings[i]])
-	return {"schema":3,"creative":h.creative,"site_id":h.site_id,"day":h.day,"floors":h.floors_built,"cash":h.cash,"rating":h.rating,"cars":h.cars,
+		units.append(unit_state(h,i))
+	var p: Plan = h.layout
+	var decks := []
+	var frontage := []
+	var tenants := []
+	for f in h.floors_built:
+		decks.append([p.left[f],p.right[f],p.stair_columns[f],p.escalator_columns[f]])
+		for unit: int in p.units_on(f):
+			if h.rooms[unit] == "Empty": continue
+			if unit >= Plan.ORIGINAL: tenants.append([unit,p.width(unit),unit_state(h,unit),h.operations.dirty[unit]])
+			elif p.width(unit) != 4: frontage.append([unit,p.width(unit)])
+	var plan := {"decks":decks,"frontage":frontage,"tenants":tenants,"entrance":p.lobby_column,
+		"lift":p.lift_installed,"shaft":p.lift_column,"express_column":p.express_column,"shaft_top":maxi(p.lift_top,h.stops.slice(0,h.floors_built).rfind(true))}
+	return {"schema":4,"floor_plan":plan,"creative":h.creative,"site_id":h.site_id,"day":h.day,"floors":h.floors_built,"cash":h.cash,"rating":h.rating,"cars":h.cars,
 		"stops":h.stops.slice(0,h.floors_built),"stairs":h.stairs.slice(0,h.floors_built),"units":units,"ledger":h.receipt.duplicate(),
 		"express_stops":h.transport.express_stops.slice(0,h.floors_built),"venues":h.venues.snapshot(),"debt":h.credit.principal,
 		"escalator_links":h.transport.escalator_links.slice(0,h.floors_built),
@@ -15,8 +31,76 @@ static func snapshot(h) -> Dictionary:
 static func integer(v, low: int, high: int) -> bool:
 	return (v is int or v is float) and is_finite(float(v)) and float(v) == floorf(float(v)) and v >= low and v <= high
 
+static func read_unit(h, i: int, u) -> bool:
+	if not u is Array or u.size() != 5 or not u[0] is String: return false
+	var kind: String = u[0]
+	if kind != "Empty" and kind != "Lobby" and not House.ROOMS.has(kind): return false
+	var cap: int = House.ROOMS[kind][1] if House.ROOMS.has(kind) else 0
+	if not integer(u[1],0,2) or not integer(u[2],0,cap) or not integer(u[3],0,100): return false
+	if not u[4] is String or u[4].length() > 320: return false
+	h.rooms[i] = kind
+	h.rent[i] = int(u[1])
+	h.occupancy[i] = int(u[2])
+	h.satisfaction[i] = int(u[3])
+	h.findings[i] = u[4]
+	return true
+
+static func valid_column(col) -> bool:
+	return integer(col,Plan.WEST,Plan.EAST-1) or integer(col,Plan.DEFAULT_COLUMN,Plan.DEFAULT_COLUMN)
+
+static func read_plan(h, data) -> bool:
+	if not data is Dictionary: return false
+	var p: Plan = h.layout
+	var floors: int = h.floors_built
+	if not integer(data.get("entrance"),Plan.WEST,Plan.EAST-1) or not data.get("lift") is bool: return false
+	if not valid_column(data.get("shaft")) or not integer(data.get("shaft_top"),0,floors-1): return false
+	p.lobby_column = int(data.entrance)
+	p.lift_installed = data.lift
+	p.lift_column = int(data.shaft)
+	if not valid_column(data.get("express_column",Plan.DEFAULT_COLUMN)): return false
+	p.express_column = int(data.get("express_column",Plan.DEFAULT_COLUMN))
+	p.lift_top = int(data.shaft_top)
+	if not data.get("decks") is Array or data.decks.size() != floors: return false
+	for f in floors:
+		var d = data.decks[f]
+		if not d is Array or d.size() != 4: return false
+		if not integer(d[0],Plan.WEST,Plan.EAST-1) or not integer(d[1],int(d[0]),Plan.EAST): return false
+		if not valid_column(d[2]) or not valid_column(d[3]): return false
+		p.left[f] = int(d[0])
+		p.right[f] = int(d[1])
+		p.stair_columns[f] = int(d[2])
+		p.escalator_columns[f] = int(d[3])
+		if f > 0 and not p.covers(f-1,p.left[f],p.right[f]): return false
+	if not data.get("frontage") is Array or data.frontage.size() > floors*2: return false
+	for row in data.frontage:
+		if not row is Array or row.size()!=2 or not integer(row[0],0,floors*2-1) or not integer(row[1],1,Plan.EAST-Plan.WEST): return false
+		var unit := int(row[0])
+		if int(row[1])==4 or h.rooms[unit]=="Empty" or p.widths.has(unit): return false
+		p.remember(unit,int(row[1]))
+	if not data.get("tenants") is Array or data.tenants.size() > floors*(Plan.EAST-Plan.WEST): return false
+	for row in data.tenants:
+		if not row is Array or row.size()!=4 or not integer(row[0],Plan.ORIGINAL,Plan.SLOTS-1) or not integer(row[1],1,Plan.EAST-Plan.WEST): return false
+		var unit := int(row[0])
+		if Plan.floor_of(unit)>=floors or h.rooms[unit]!="Empty" or not read_unit(h,unit,row[2]) or not House.ROOMS.has(h.rooms[unit]): return false
+		var vacancies: int = House.ROOMS.Hotel[1]-h.occupancy[unit] if h.rooms[unit]=="Hotel" else 0
+		if not integer(row[3],0,vacancies): return false
+		p.remember(unit,int(row[1]))
+		h.operations.dirty[unit] = int(row[3])
+	for f in floors:
+		var filled := {}
+		for unit: int in p.units_on(f):
+			if h.rooms[unit]=="Empty": continue
+			var col := p.column_of(unit)
+			if p.anchor(f,col)!=unit or not p.covers(f,col,col+p.width(unit)): return false
+			for tile in range(col,col+p.width(unit)):
+				if filled.has(tile): return false
+				filled[tile] = true
+	if h.rooms[0] == "Empty":
+		return floors == 1 and p.left[0] == p.right[0] and not p.lift_installed
+	return true
+
 static func restore(data):
-	if not data is Dictionary or not integer(data.get("schema"),1,3): return null
+	if not data is Dictionary or not integer(data.get("schema"),1,4): return null
 	var site = data.get("site_id","interchange")
 	if not site is String or site not in House.Sites.IDS: return null
 	for rule in [["day",1,10000000],["floors",1,House.LEVELS],["cash",-2000000000,2000000000],["cars",1,3],["rating",1,5 if data.schema >= 3 else 2]]:
@@ -36,19 +120,10 @@ static func restore(data):
 	h.stops.fill(false)
 	h.stairs.fill(false)
 	for i in data.units.size():
-		var u = data.units[i]
-		if not u is Array or u.size() != 5 or not u[0] is String: return null
-		var kind: String = u[0]
-		if kind != "Empty" and kind != "Lobby" and not House.ROOMS.has(kind): return null
-		if (kind == "Lobby") != (i == 0) or (i >= int(data.floors)*2 and kind != "Empty"): return null
-		var cap: int = House.ROOMS[kind][1] if House.ROOMS.has(kind) else 0
-		if not integer(u[1],0,2) or not integer(u[2],0,cap) or not integer(u[3],0,100): return null
-		if not u[4] is String or u[4].length() > 320: return null
-		h.rooms[i] = kind
-		h.rent[i] = int(u[1])
-		h.occupancy[i] = int(u[2])
-		h.satisfaction[i] = int(u[3])
-		h.findings[i] = u[4]
+		if not read_unit(h,i,data.units[i]): return null
+		var kind: String = h.rooms[i]
+		if i == 0 and kind != "Lobby" and not (data.schema == 4 and kind == "Empty"): return null
+		if i > 0 and kind == "Lobby" or i >= int(data.floors)*2 and kind != "Empty": return null
 	if not data.get("ledger") is Dictionary: return null
 	if not data.ledger.is_empty():
 		for key in ["day","rents","sales","upkeep","net","quality","unreachable","population"]:
@@ -63,6 +138,9 @@ static func restore(data):
 		if h.receipt.visitor_sales + h.receipt.retail_sales + h.receipt.ticket_sales > h.receipt.sales: return null
 		if h.receipt.retail_sales > h.receipt.shop_visits*House.Venues.PRICE.Shop or h.receipt.ticket_sales > h.receipt.show_attendance*House.Venues.PRICE["Music Hall"]: return null
 	h.floors_built = int(data.floors)
+	if data.schema == 4:
+		if not read_plan(h,data.get("floor_plan")): return null
+	else: h.layout.lift_top = h.floors_built-1
 	if not h.venues.restore(data.get("venues",[]),h): return null
 	if not h.credit.restore(data.get("debt",0)): return null
 	if not h.utilities.restore(data.get("utilities",{})): return null
@@ -83,6 +161,22 @@ static func restore(data):
 	var escalators = data.get("escalator_links",[])
 	if not escalators is Array or (not escalators.is_empty() and escalators.size() != stored): return null
 	if not h.transport.restore_escalators(escalators,h.floors_built): return null
+	if data.schema == 4:
+		for f in h.floors_built:
+			var p: Plan = h.layout
+			if f > 0 and h.stops[f] and (not p.lift_installed or f > p.lift_top): return null
+			if p.lift_installed and f <= p.lift_top:
+				var col := floori(p.lift_x()/Plan.TILE)
+				if not p.covers(f,col,col+1): return null
+			if h.transport.built() and f <= h.transport.express_stops.rfind(true):
+				var col := floori(p.express_x()/Plan.TILE)
+				if not p.covers(f,col,col+1): return null
+			if h.stairs[f] or h.transport.escalator_links[f]:
+				if f+1 >= h.floors_built: return null
+				for x in [p.stair_x(f) if h.stairs[f] else NAN,p.escalator_x(f) if h.transport.escalator_links[f] else NAN]:
+					if is_nan(x): continue
+					var col := floori(x/Plan.TILE)
+					if not p.covers(f+1,col,col+1): return null
 	if int(data.schema) >= 2:
 		var service = data.get("housekeeping")
 		if not service is Dictionary or not integer(service.get("crew"),0,House.HotelService.MAX_CREW): return null
@@ -99,7 +193,7 @@ static func restore(data):
 static func read_one(path: String):
 	if not FileAccess.file_exists(path): return null
 	var file := FileAccess.open(path,FileAccess.READ)
-	if file == null or file.get_length() > 1048576: return null
+	if file == null or file.get_length() > 8388608: return null
 	var parser := JSON.new()
 	if parser.parse(file.get_as_text()) != OK: return null
 	return restore(parser.data)

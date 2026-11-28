@@ -12,6 +12,8 @@ class Market:
 	var day := 6
 	var floors_built := 4
 	var phase := -1
+	var layout := House.Plan.new()
+	func units_in_use() -> Array: return range(floors_built*2)
 
 func expect(ok: bool, label: String):
 	if not ok: mistakes.append(label)
@@ -26,7 +28,7 @@ func run() -> Array:
 	expect(venues.records[1].demand + venues.records[4].demand == Venues.demand("waterfront",6,"Shop")
 		and absi(venues.records[1].demand - venues.records[4].demand) <= 1,
 		"Two shops divide district demand fairly")
-	expect(venues.full_away(3) == 9 and venues.records[3].admitted == 0 and venues.noise(2,market.rooms) == 0,
+	expect(venues.full_away(3) == 9 and venues.records[3].admitted == 0 and venues.noise(2,market) == 0,
 		"A sold-out forecast produces neither ticket money nor noise before customers arrive")
 	var denied_one := false
 	for person in market.home.size():
@@ -47,7 +49,7 @@ func run() -> Array:
 	expect(counted.shop_visits == 30 and counted.retail_sales == 30*19 and counted.show_attendance == 29 and counted.ticket_sales == 29*27,
 		"Each reached shop or show admission pays once, and a return trip cannot charge again")
 	expect(counted.venue_full == 9 and counted.venue_unreachable == 1, "Separate capacity turnaways from broken routes")
-	expect(venues.noise(2,market.rooms) == 18 and venues.noise(5,market.rooms) == 9 and venues.noise(6,market.rooms) == 0,
+	expect(venues.noise(2,market) == 18 and venues.noise(5,market) == 9 and venues.noise(6,market) == 0,
 		"An attended late show disturbs adjacent apartments and hotels through common walls and floors")
 	var loaded := Venues.new()
 	var saved: Array = JSON.parse_string(JSON.stringify(venues.snapshot()))
@@ -60,7 +62,7 @@ func run() -> Array:
 	for person in busy_market.home.size():
 		if late.kind_for_person(person) == "Music Hall":
 			late.complete(person,busy_market.home[person],true,Venues.ENCORE_END)
-	expect(late.totals().venue_late == 30 and late.totals().ticket_sales == 0 and late.noise(2,busy_market.rooms) == 0,
+	expect(late.totals().venue_late == 30 and late.totals().ticket_sales == 0 and late.noise(2,busy_market) == 0,
 		"Congestion that carries the audience beyond the last song loses the ticket and creates no concert noise")
 	check_tower()
 	return mistakes

@@ -60,10 +60,10 @@ func assign_workers(house):
 	var workloads := PackedInt32Array()
 	workloads.resize(house.floors_built)
 	var hotels: Array[int] = []
-	for unit in range(house.floors_built * 2):
+	for unit: int in house.units_in_use():
 		if house.rooms[unit] == "Hotel":
 			hotels.append(unit)
-			workloads[unit / 2] += dirty[unit] + house.occupancy[unit]
+			workloads[house.Plan.floor_of(unit)] += dirty[unit] + house.occupancy[unit]
 	if not hotels.is_empty():
 		var change := Sites.hotel_adjustment(house.site_id,house.day)
 		for i in absi(change):
@@ -79,8 +79,10 @@ func assign_workers(house):
 				size = workloads[floor_id]
 		if busiest < 0:
 			break
-		var unit := busiest * 2
-		assigned_unit[worker] = unit if house.rooms[unit] == "Hotel" else unit + 1
+		for unit: int in house.layout.units_on(busiest):
+			if house.rooms[unit] == "Hotel":
+				assigned_unit[worker] = unit
+				break
 		workloads[busiest] -= (SHIFT_END - SHIFT_START) / CLEAN_MINUTES
 
 func is_cleaning_staff(worker: int) -> bool:
@@ -113,10 +115,10 @@ func clean(house):
 			job[worker] = -1
 		if time + CLEAN_MINUTES > SHIFT_END:
 			continue
-		var first := (assigned_unit[worker] / 2) * 2
+		var floor_id: int = house.Plan.floor_of(assigned_unit[worker])
 		var next := -1
 		var largest := 0
-		for bay in range(first, first + 2):
+		for bay: int in house.layout.units_on(floor_id):
 			var backlog := dirty[bay] - in_progress(bay)
 			if house.rooms[bay] == "Hotel" and backlog > largest:
 				next = bay

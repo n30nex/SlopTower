@@ -7,6 +7,8 @@ const Saves = preload("res://career/saves.gd")
 const Sites = preload("res://career/sites.gd")
 const SitePicker = preload("res://career/site_picker.gd")
 const Journey = preload("res://career/journey_details.gd")
+const Construction = preload("res://career/construction.gd")
+const Plan = preload("res://career/floor_plan.gd")
 const SPEEDS := [1, 2, 4, 8]
 const TICKS_PER_SECOND := 8.0
 const DRAG_DISTANCE := 5.0
@@ -83,6 +85,13 @@ var gallery_start_day := 0
 var site_picker
 var site_label: Label
 var floor_picker: SpinBox
+var construction: Construction
+var start_vacant := true
+var bay_actions: VBoxContainer
+var plan_details: VBoxContainer
+var plan_size: Label
+var estimate: Label
+var estimate_note: Label
 
 func _ready():
 	if "--verify" in OS.get_cmdline_user_args():
@@ -91,6 +100,11 @@ func _ready():
 		print(JSON.stringify({"errors": errors, "passed": errors.is_empty()}))
 		get_tree().quit(0 if errors.is_empty() else 1)
 		return
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--photo=") or arg.begins_with("--visual-check=") or arg == "--starter-tower": start_vacant = false
+	if start_vacant:
+		house.set_mode("plot")
+		selected = 0
 	board = Board.new()
 	ui = UI.new()
 	price = OptionButton.new()
@@ -162,6 +176,19 @@ func _ready():
 	var transit := make_tab(tabs,"Transit")
 	var tower := make_tab(tabs,"Tower")
 	var accounts := make_tab(tabs,"Accounts")
+	bay_actions = VBoxContainer.new()
+	plan_details = VBoxContainer.new()
+	bay.add_child(plan_details)
+	plan_details.add_theme_constant_override("separation",10)
+	ui.label(plan_details,"Site plan",17,UI.MINT)
+	plan_size = ui.label(plan_details,"",18)
+	ui.rule(plan_details)
+	estimate = ui.label(plan_details,"",19,UI.MINT)
+	estimate_note = ui.label(plan_details,"",16,UI.MUTED)
+	estimate_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	bay.add_child(bay_actions)
+	bay_actions.add_theme_constant_override("separation",10)
+	bay = bay_actions
 	ui.label(bay,"Build in the selected bay",16,UI.MINT)
 	var grid := GridContainer.new()
 	grid.columns = 2
@@ -250,8 +277,11 @@ func _ready():
 	status_line = ui.label(footer,"",18,UI.MINT)
 	status_line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	status_line.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	ui.label(footer,"Drag / WASD to pan   ·   Wheel to zoom   ·   F11 full screen  ",15,UI.MUTED)
+	ui.label(footer,"B Build   ·   Middle drag / WASD pan   ·   Wheel zoom   ·   F11 full screen  ",15,UI.MUTED)
+	construction = Construction.new()
+	construction.setup(self,root,camera_tools)
 	tabs.tab_changed.connect(func(_index): refresh())
+	if start_vacant: construction.choose("Lobby")
 	pick(selected)
 	get_viewport().size_changed.connect(resize_camera)
 	for arg in OS.get_cmdline_user_args():
@@ -367,27 +397,41 @@ func advance_gallery():
 	get_tree().quit(0 if complete else 1)
 
 func choose_site():
-	if is_instance_valid(site_picker): site_picker.present(self)
+	if is_instance_valid(site_picker):
+		construction.close_palette()
+		site_picker.present(self)
 
 func new_site(site_id: String):
-	house = House.new(site_id)
-	house.set_mode(site_picker.mode_id())
+	var next := House.new(site_id)
+	next.set_mode(site_picker.mode_id())
+	construction.reset()
+	selected = 4 if next.floors_built>=3 else 0
+	replace_house(next,true)
+	inspector_tabs.current_tab = 0
+	note = ""
+	if not house.layout.street_ready(house): construction.choose("Lobby")
+	refresh()
+
+func replace_house(next, reframe: bool):
+	var previous_floor := Plan.floor_of(selected)
+	var previous_col: int = house.layout.column_of(selected)
+	house = next
 	paused = false
 	skip_phase = -1
 	speed = 1
 	debt = 0
 	motion_time = 0
-	selected = mini(4,house.floors_built*2-1)
+	selected = 0
+	if house.layout.street_ready(house):
+		var f := clampi(previous_floor,0,house.floors_built-1)
+		selected = house.layout.select_at(house,f,clampi(previous_col,house.layout.left[f],house.layout.right[f]-1))
 	board.house = house
 	board.watched_person = -1
-	inspector_tabs.current_tab = 0
 	board.highlight(selected)
 	board.rebuild()
-	board.fit_tower(true)
+	if reframe: board.fit_tower(true)
 	sync_floor_picker()
-	note = ""
 	draw_scene()
-	refresh()
 
 func pick(unit: int):
 	selected = unit
@@ -410,20 +454,22 @@ func inspect_traveler(person: int):
 
 func refresh():
 	var kind: String = house.rooms[selected]
-	var level := int(selected/2)
+	var level := Plan.floor_of(selected)
 	var planning: bool = house.phase < 0
+	var has_lobby: bool = house.layout.street_ready(house)
 	treasury.text = "Unlimited build budget    " if house.creative else money(house.cash)+"    "
 	var minute: int = floori(display_minute()) % 1440
 	var date_number: int = house.day + int(not planning and house.clock_minute >= 1440)
 	site_label.text = Sites.title(house.site_id)
 	calendar.text = "%s   ·   %s   %02d:%02d   ·   Day %d   ·   %s" % [Sites.season(date_number),Sites.weekday(date_number),minute/60,minute%60,date_number,house.activity()]
-	unit_name.text = "%s   ·   %02d%s" % [kind,level+1,"A" if selected%2 == 0 else "B"]
+	unit_name.text = "%s   ·   %s" % [kind,house.layout.address(selected)] if has_lobby else "Vacant lot"
 	var info: String = house.findings[selected]
 	if kind in ["Office","Apartment","Hotel"]:
 		var daily_rate := roundi(House.ROOMS[kind][2] * House.RATE[house.rent[selected]])
 		info = "%d / %d occupied   ·   %d%% satisfied\n$%d per tenant per day\n%s" % [house.occupancy[selected],House.ROOMS[kind][1],house.satisfaction[selected],daily_rate,info]
 		if kind == "Hotel": info += "\n"+house.hotel_status(selected)
-	elif kind == "Empty": info = "Select a room type to build here."
+	elif not has_lobby: info = "Drag along the street grid to place your lobby. Its width and position are yours to choose."
+	elif kind == "Empty": info = "Open floor. Use Build to choose the exact footprint, or fit a tenant here."
 	elif kind == "Lobby": info = "Street entrance and transit interchange."
 	elif kind in ["Shop","Music Hall"]: info = house.venue_status(selected)
 	var utilities = house.utilities
@@ -432,21 +478,25 @@ func refresh():
 	unit_data.text = info
 	for key: String in room_buttons:
 		room_buttons[key].text = key if house.creative else "%s  $%d" % [key,House.ROOMS[key][0]]
-		room_buttons[key].disabled = not planning or kind != "Empty" or not house.can_afford(House.ROOMS[key][0]) or not house.can_build_kind(key)
+		var col: int = house.layout.column_of(selected)
+		var tiles: int = 4 if selected < Plan.ORIGINAL else Plan.WIDTH[key]
+		room_buttons[key].disabled = not planning or selected == 0 or kind != "Empty" or not house.layout.available(house,level,col,col+tiles) or not house.can_afford(House.ROOMS[key][0]) or not house.can_build_kind(key)
 		room_buttons[key].tooltip_text = "" if house.can_build_kind(key) else "Unlocked at rating %d" % house.room_unlock_rating(key)
 	price.disabled = not planning or kind not in ["Office","Apartment","Hotel"]
 	price.select(house.rent[selected])
 	clear_button.text = "Clear selected bay" if house.creative else "Clear selected bay  $150"
 	clear_button.disabled = not planning or selected == 0 or kind == "Empty" or not house.can_afford(150)
-	service.text = "Floor %02d transport    ·    %d lift car%s" % [level+1,house.cars,"s" if house.cars != 1 else ""]
+	var local_cars: int = house.cars if house.layout.lift_installed else 0
+	service.text = "Floor %02d transport    ·    %d local lift car%s" % [level+1,local_cars,"s" if local_cars != 1 else ""]
 	stop_button.text = "Close lift stop" if house.stops[level] else ("Open lift stop" if house.creative else "Open lift stop  $250")
-	stop_button.disabled = not planning or level == 0 or (not house.stops[level] and not house.can_afford(250))
+	var shaft: int = floori(house.layout.lift_x()/Plan.TILE)
+	stop_button.disabled = not planning or not house.layout.lift_installed or level == 0 or not house.layout.covers(level,shaft,shaft+1) or (not house.stops[level] and not house.can_afford(250))
 	stairs_button.text = "Stairs connected below" if level > 0 and house.stairs[level-1] else ("Connect stairs below" if house.creative else "Connect stairs below  $450")
 	stairs_button.disabled = not planning or level == 0 or house.stairs[level-1] or not house.can_afford(450)
 	car_button.text = "Add a lift car" if house.creative else "Add a lift car  $2,700"
-	car_button.disabled = not planning or house.cars >= 3 or not house.can_afford(2700)
-	deck_button.text = "Build next floor" if house.creative else "Build next floor  $1,300"
-	deck_button.disabled = not planning or house.floors_built >= house.floor_limit() or not house.can_afford(1300)
+	car_button.disabled = not planning or not house.layout.lift_installed or house.cars >= 3 or not house.can_afford(2700)
+	deck_button.text = "Build next floor" if house.creative else "Build next floor  "+money(house.next_floor_price())
+	deck_button.disabled = not planning or not has_lobby or house.floors_built >= house.floor_limit() or not house.can_afford(house.next_floor_price())
 	var quote: int = house.copy_floor_price(level)
 	copy_button.text = "Copy selected floor" if house.creative or quote < 0 else "Copy selected floor  $%d" % quote
 	copy_button.disabled = not planning or quote < 0 or not house.can_afford(quote)
@@ -471,6 +521,7 @@ func refresh():
 	grade.text = house.rating_text()
 	if inspector_tabs.current_tab == 3: update_accounts()
 	open_button.text = "Open day" if planning else ("Resume" if paused and skip_phase < 0 else "Pause")
+	open_button.disabled = not has_lobby
 	next_button.disabled = planning or skip_phase >= 0
 	save_button.disabled = not planning
 	load_button.disabled = not planning
@@ -480,6 +531,30 @@ func refresh():
 		status_line.text = "   %s    ·    %d waiting    ·    %d riding    ·    %d trips complete" % [state_text,house.sim.counts[house.sim.QUEUED],house.sim.counts[house.sim.RIDING],house.sim.counts[house.sim.DONE]]
 	else:
 		status_line.text = "   "+(house.summary if note.is_empty() else note)
+	if is_instance_valid(construction):
+		construction.refresh()
+		update_plan_details(construction.panel.visible,construction.preview)
+
+func update_plan_details(active: bool, q: Dictionary):
+	bay_actions.visible = not active
+	plan_details.visible = active
+	if not active: return
+	var floors: int = house.floors_built if house.layout.street_ready(house) else 0
+	var width: int = house.layout.right[0]-house.layout.left[0]
+	plan_size.text = "Street frontage   %d / %d tiles\nHeight   %d / %d floors" % [width,Plan.EAST-Plan.WEST,floors,house.floor_limit()]
+	if q.is_empty():
+		estimate.text = "Placement estimate"
+		estimate_note.text = "Point at the site to see the footprint and cost."
+		return
+	estimate.text = construction.caption(q)
+	var lines := PackedStringArray()
+	if q.ok or q.cost>0:
+		if house.creative: lines.append("Creative budget")
+		else:
+			lines.append("Construction   "+money(q.cost))
+			lines.append("Cash after build   "+money(house.cash-q.cost))
+	if not q.ok: lines.append(q.reason)
+	estimate_note.text = "\n".join(lines)
 
 func money(value: int) -> String:
 	var digits := str(absi(value))
@@ -537,19 +612,19 @@ func change_rent(index: int):
 	refresh()
 
 func change_stop():
-	changed(house.toggle_stop(selected/2),"Lift service updated.")
+	changed(house.toggle_stop(Plan.floor_of(selected)),"Lift service updated.")
 
 func build_stairs():
-	changed(house.add_stair(selected/2),"Stairs connected to the floor below.")
+	changed(house.add_stair(Plan.floor_of(selected)),"Stairs connected to the floor below.")
 
 func edit_escalator():
-	changed(house.transport.edit_escalator(house,selected/2),"Escalator connection updated.")
+	changed(house.transport.edit_escalator(house,Plan.floor_of(selected)),"Escalator connection updated.")
 
 func buy_car():
 	changed(house.add_car(),"Lift car ready for the next rush.")
 
 func edit_express():
-	changed(house.transport.edit(house,selected/2),"Express service updated.")
+	changed(house.transport.edit(house,Plan.floor_of(selected)),"Express service updated.")
 
 func change_crew(change: int):
 	changed(house.set_housekeeping(house.operations.crew+change),"Housekeeping crew updated.")
@@ -571,15 +646,16 @@ func repay_credit():
 
 func buy_floor():
 	if house.add_floor():
-		selected = (house.floors_built-1)*2
+		var f: int = house.floors_built-1
+		selected = house.layout.select_at(house,f,house.layout.left[f])
 		board.highlight(selected)
 		changed(true,"Floor added. Choose a room and connect its transport.")
 		sync_floor_picker()
 		focus_camera()
 
 func copy_floor():
-	if house.copy_floor(selected/2):
-		selected = (house.floors_built-1)*2+selected%2
+	if house.copy_floor(Plan.floor_of(selected)):
+		selected = house.layout.select_at(house,house.floors_built-1,house.layout.column_of(selected))
 		board.highlight(selected)
 		changed(true,"Floor copied with its rooms, rent settings and lift stop.")
 		sync_floor_picker()
@@ -587,6 +663,7 @@ func copy_floor():
 
 func start():
 	if house.start_day():
+		construction.reset()
 		board.watched_person = -1
 		note = ""
 		debt = 0
@@ -660,14 +737,17 @@ func focus_camera():
 
 func sync_floor_picker():
 	floor_picker.max_value = house.floors_built
-	floor_picker.set_value_no_signal(int(selected/2)+1)
+	floor_picker.set_value_no_signal(Plan.floor_of(selected)+1)
 
 func focus_floor():
 	select_floor(int(floor_picker.value)-1)
 	floor_picker.get_line_edit().release_focus()
 
 func select_floor(floor_index: int):
-	pick(clampi(floor_index,0,house.floors_built-1)*2+selected%2)
+	if not house.layout.street_ready(house): return
+	var f := clampi(floor_index,0,house.floors_built-1)
+	var col := clampi(house.layout.column_of(selected),house.layout.left[f],house.layout.right[f]-1)
+	pick(house.layout.select_at(house,f,col))
 	focus_camera()
 
 func button_zoom(factor: float):
@@ -689,19 +769,9 @@ func load_tower():
 	if saved == null:
 		note = "This slot has no readable Station House save."
 	else:
-		house = saved
-		paused = false
-		skip_phase = -1
-		debt = 0
-		motion_time = 0
-		board.house = house
-		board.watched_person = -1
-		selected = mini(selected,house.floors_built*2-1)
-		board.highlight(selected)
-		board.rebuild()
-		board.fit_tower(true)
-		sync_floor_picker()
-		draw_scene()
+		construction.reset()
+		replace_house(saved,true)
+		if not house.layout.street_ready(house): construction.choose("Lobby")
 		note = "Loaded day %d from %s." % [house.day,slot.get_item_text(slot.selected)]
 	refresh()
 
@@ -718,7 +788,9 @@ func _process(delta: float):
 			int(Input.is_physical_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)) - int(Input.is_physical_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)))
 		if direction != Vector2.ZERO:
 			board.goal_focus += direction.normalized()*board.goal_span*minf(delta,0.1)*0.75
+	var was_moving: bool = board.focus.distance_squared_to(board.goal_focus)>.000001 or absf(board.span-board.goal_span)>.0001
 	board.camera_step(delta)
+	if was_moving and not construction.tool.is_empty(): construction.hover(construction.pointer)
 	if modal_open: return
 	if skip_phase >= 0:
 		advance_to_period()
@@ -735,7 +807,22 @@ func _process(delta: float):
 	draw_scene()
 
 func _input(event: InputEvent):
-	if verification or drag_button == MOUSE_BUTTON_NONE: return
+	if verification or not is_instance_valid(construction) or site_picker.visible: return
+	if construction.panel.visible and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+		construction.close_palette()
+		get_viewport().set_input_as_handled()
+		return
+	if construction.dragging:
+		if event is InputEventMouseMotion: construction.hover(event.position)
+		elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed: construction.finish(event.position)
+		elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
+			construction.dragging = false
+			construction.hover(event.position)
+		else: return
+		get_viewport().set_input_as_handled()
+		return
+	if event is InputEventMouseMotion and not construction.tool.is_empty(): construction.hover(event.position)
+	if drag_button == MOUSE_BUTTON_NONE: return
 	if event is InputEventMouseMotion:
 		if not dragged and event.position.distance_to(press_position) >= DRAG_DISTANCE:
 			dragged = true
@@ -744,6 +831,7 @@ func _input(event: InputEvent):
 			board.pan_pixels(event.position-event.relative,event.position)
 		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseButton and event.button_index == drag_button and not event.pressed:
+		if drag_button == MOUSE_BUTTON_RIGHT and not dragged and construction.panel.visible: construction.close_palette()
 		if drag_button == MOUSE_BUTTON_LEFT and not dragged and not skip_click:
 			var person: int = board.person_at(event.position)
 			if person >= 0:
@@ -758,6 +846,7 @@ func _input(event: InputEvent):
 
 func _notification(what: int):
 	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		if is_instance_valid(construction): construction.dragging = false
 		drag_button = MOUSE_BUTTON_NONE
 		dragged = false
 		skip_click = false
@@ -770,6 +859,10 @@ func _unhandled_input(event: InputEvent):
 				var steps: float = event.factor if event.factor > 0 else 1.0
 				board.zoom_at(event.position,pow(0.80,steps if event.button_index == MOUSE_BUTTON_WHEEL_UP else -steps))
 			MOUSE_BUTTON_LEFT, MOUSE_BUTTON_MIDDLE, MOUSE_BUTTON_RIGHT:
+				if event.button_index == MOUSE_BUTTON_LEFT and not construction.tool.is_empty():
+					construction.begin(event.position)
+					get_viewport().set_input_as_handled()
+					return
 				press_position = event.position
 				drag_button = event.button_index
 				dragged = false
@@ -789,13 +882,17 @@ func _unhandled_input(event: InputEvent):
 		board.pan_pixels(event.position,event.position-event.delta*18)
 	elif event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
+			KEY_B: construction.toggle_palette()
+			KEY_Z:
+				if not event.ctrl_pressed: return
+				construction.undo()
 			KEY_SPACE: clock_action()
 			KEY_N: next_period()
 			KEY_HOME: fit_camera()
 			KEY_F: focus_camera()
 			KEY_I: inspect_next_traveler()
-			KEY_PAGEUP: select_floor(selected/2+(10 if event.ctrl_pressed else 1))
-			KEY_PAGEDOWN: select_floor(selected/2-(10 if event.ctrl_pressed else 1))
+			KEY_PAGEUP: select_floor(Plan.floor_of(selected)+(10 if event.ctrl_pressed else 1))
+			KEY_PAGEDOWN: select_floor(Plan.floor_of(selected)-(10 if event.ctrl_pressed else 1))
 			KEY_G:
 				if not event.ctrl_pressed: return
 				floor_picker.get_line_edit().grab_focus()

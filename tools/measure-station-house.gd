@@ -43,6 +43,7 @@ func _ready():
 		return
 	pack_sha = FileAccess.get_sha256(pack)
 	station = load("res://career/station.tscn").instantiate()
+	if "start_vacant" in station: station.start_vacant = false
 	add_child(station)
 	if not is_instance_valid(station.board):
 		fail("Station House did not initialize its rendering board.")

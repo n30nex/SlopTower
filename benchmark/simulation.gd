@@ -47,6 +47,7 @@ var wave_size: int
 var capacity: int
 var lift_speed: int
 var door_seconds: int
+var transfer_walk_seconds := TRANSFER_WALK_SECONDS
 var now := 0
 var admitted := 0
 var wave := 0
@@ -72,6 +73,7 @@ var bank_for := PackedInt32Array()
 var started := PackedInt32Array()
 var state_since := PackedInt32Array()
 var walk_length := PackedInt32Array()
+var exit_walk_length := PackedInt32Array()
 var wait_seconds := PackedInt32Array()
 var finished_at := PackedInt32Array()
 var settled_this_tick: Array[int] = []
@@ -98,6 +100,7 @@ func _init(which := "baseline", fixed_seed := -1, settings := {}, itinerary := [
 	capacity = int(spec.car_capacity)
 	lift_speed = int(spec.floors_per_second)
 	door_seconds = int(spec.door_seconds)
+	transfer_walk_seconds = maxi(TRANSFER_WALK_SECONDS,spec.get("transfer_walk_seconds",TRANSFER_WALK_SECONDS))
 	counts.resize(STATE_NAMES.size())
 	counts[SCHEDULED] = population
 	state.resize(population)
@@ -110,6 +113,7 @@ func _init(which := "baseline", fixed_seed := -1, settings := {}, itinerary := [
 	started.resize(population)
 	state_since.resize(population)
 	walk_length.resize(population)
+	exit_walk_length.resize(population)
 	wait_seconds.resize(population)
 	finished_at.resize(population)
 	for f in floors:
@@ -149,6 +153,10 @@ func _init(which := "baseline", fixed_seed := -1, settings := {}, itinerary := [
 			destination[id] = itinerary[id][1]
 			bank_for[id] = district(maxi(origin[id], destination[id]))
 			walk_length[id] = 3 + int(itinerary[id][2]) % 6
+			exit_walk_length[id] = walk_length[id]
+			if itinerary[id].size() >= 6:
+				walk_length[id] += int(itinerary[id][4])
+				exit_walk_length[id] += int(itinerary[id][5])
 			if itinerary[id].size() > 3 and not access.is_empty():
 				access[id] = int(itinerary[id][3])
 			continue
@@ -170,6 +178,7 @@ func _init(which := "baseline", fixed_seed := -1, settings := {}, itinerary := [
 		destination[id] = to
 		bank_for[id] = district(maxi(from, to))
 		walk_length[id] = rng.randi_range(4, 12)
+		exit_walk_length[id] = walk_length[id]
 	ride_from = origin.duplicate() if express_bank >= 0 else origin
 	ride_to = destination.duplicate() if express_bank >= 0 else destination
 
@@ -263,7 +272,7 @@ func route_express(id: int, from: int, to: int, local_bank: int, local_direct: b
 	var interchange := -1
 	for i in range(start,end):
 		var hub := shared_stops[i]
-		var cost := estimated_ride(first,from,hub) + TRANSFER_WALK_SECONDS + estimated_ride(second,hub,to)
+		var cost := estimated_ride(first,from,hub) + transfer_walk_seconds + estimated_ride(second,hub,to)
 		if cost < best:
 			best = cost
 			interchange = hub
@@ -337,7 +346,7 @@ func exit_on_floor(id: int):
 		arrival_mode[id] = state[id]
 	set_state(id, WALK_OUT)
 	floor_people[destination[id]][id] = true
-	schedule(id, now + walk_length[id])
+	schedule(id, now + exit_walk_length[id])
 
 func oldest_queue(bank: int) -> int:
 	var best := -1
@@ -412,7 +421,7 @@ func service_car(car: Car):
 					bank_for[id] = district(maxi(car.floor_index,destination[id])) if car.is_express else express_bank
 					floor_people[car.floor_index][id] = true
 					set_state(id, WALK_IN)
-					schedule(id, now + TRANSFER_WALK_SECONDS)
+					schedule(id, now + transfer_walk_seconds)
 		if car.riders.is_empty():
 			car.phase = IDLE
 		else:

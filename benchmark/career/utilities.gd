@@ -1,6 +1,7 @@
 extends RefCounted
 ## Peak electrical demand is assigned floor by floor from the street supply.
 const Venues = preload("res://career/venues.gd")
+const Plan = preload("res://career/floor_plan.gd")
 const BASE_KW := 160
 const UPGRADE_KW := 100
 const UPGRADE_COST := 2400
@@ -44,11 +45,12 @@ func survey(house) -> Dictionary:
 	var total := 0
 	var first_short := -1
 	for floor_id in house.floors_built:
-		var load_kw := bay_load(house, floor_id * 2) + bay_load(house, floor_id * 2 + 1)
+		var load_kw := 0
+		for unit: int in house.layout.units_on(floor_id): load_kw += bay_load(house,unit)
 		var supplied := mini(available, load_kw)
 		total += load_kw
 		available -= supplied
-		# Both bays on a floor share the same circuit and the same restriction.
+		# Every tenant on a floor draws from the same circuit.
 		floors[floor_id] = roundi(100.0 * supplied / load_kw) if load_kw else 100
 		if first_short < 0 and supplied < load_kw:
 			first_short = floor_id
@@ -66,9 +68,9 @@ func demand(house) -> int:
 	return current_supply(house).total
 
 func percent_for(supply: Dictionary, unit: int) -> int:
-	if unit < 0 or supply.is_empty() or unit / 2 >= supply.percent.size():
+	if unit < 0 or supply.is_empty() or Plan.floor_of(unit) >= supply.percent.size():
 		return 100
-	return supply.percent[unit / 2]
+	return supply.percent[Plan.floor_of(unit)]
 
 func quality_loss(unit: int) -> int:
 	return satisfaction_loss(percent_for(day_supply, unit))
@@ -94,7 +96,7 @@ func status(house) -> String:
 	return label
 
 func unit_status(house, unit: int) -> String:
-	if unit < 0 or unit >= house.floors_built * 2 or bay_load(house, unit) == 0:
+	if unit < 0 or unit >= house.rooms.size() or Plan.floor_of(unit) >= house.floors_built or bay_load(house, unit) == 0:
 		return ""
 	var percent := percent_for(current_supply(house), unit)
 	if percent >= 100:

@@ -30,7 +30,7 @@ func prepare(h):
 	has_show = false
 	return_misses = 0
 	var units := {"Shop":[], "Music Hall":[]}
-	for unit in range(h.floors_built*2):
+	for unit: int in h.units_in_use():
 		var kind: String = h.rooms[unit]
 		if not CAPACITY.has(kind): continue
 		units[kind].append(unit)
@@ -88,15 +88,21 @@ func full_away(unit: int) -> int:
 	var record: Dictionary = records[unit]
 	return maxi(0,record.demand-CAPACITY[record.kind])
 
-func noise(unit: int, rooms: Array[String]) -> int:
-	if rooms[unit] not in ["Hotel","Apartment"]: return 0
+func noise(unit: int, h) -> int:
+	if h.rooms[unit] not in ["Hotel","Apartment"]: return 0
+	var f: int = h.layout.floor_of(unit)
+	var left: int = h.layout.column_of(unit)
+	var right: int = left+h.layout.width(unit)
 	var penalty := 0
-	for neighbour: int in [unit ^ 1,unit-2,unit+2]:
-		if not records.has(neighbour): continue
+	for neighbour: int in records:
 		var record: Dictionary = records[neighbour]
 		if record.kind != "Music Hall" or record.admitted == 0: continue
+		var storeys := absi(h.layout.floor_of(neighbour)-f)
+		var a: int = h.layout.column_of(neighbour)
+		var b: int = a+h.layout.width(neighbour)
 		var through_wall := 6 + mini(12,record.admitted/2)
-		penalty += through_wall if neighbour == (unit ^ 1) else ceili(through_wall*0.5)
+		if storeys == 0 and (a == right or b == left): penalty += through_wall
+		elif storeys == 1 and a < right and left < b: penalty += ceili(through_wall*0.5)
 	return mini(penalty,28)
 
 func totals() -> Dictionary:
@@ -144,14 +150,14 @@ func snapshot() -> Array:
 	return rows
 
 func restore(rows, h) -> bool:
-	if not rows is Array or rows.size() > h.floors_built*2: return false
+	if not rows is Array or rows.size() > h.rooms.size(): return false
 	records.clear()
 	for row in rows:
 		if not row is Array or row.size() != 6: return false
 		for value in row:
-			if not (value is int or value is float) or not is_finite(value) or value != floor(value) or value < 0 or value > 10000: return false
+			if not (value is int or value is float) or not is_finite(value) or value != floor(value) or value < 0 or value > 100000: return false
 		var unit := int(row[0])
-		if unit >= h.floors_built*2 or records.has(unit): return false
+		if unit >= h.rooms.size() or h.layout.floor_of(unit) >= h.floors_built or records.has(unit): return false
 		var kind: String = h.rooms[unit]
 		if not CAPACITY.has(kind): return false
 		if row[2]+row[3]+row[4] > mini(int(row[1]),CAPACITY[kind]): return false

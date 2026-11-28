@@ -79,7 +79,7 @@ func setup(camera: Camera3D):
 	strip_light.emission = Color("#ffd49b")
 	update_time(360)
 
-func fit_lights(center_y: float, floor_count: int, span: float, aspect: float):
+func fit_lights(center_y: float, floor_count: int, span: float, aspect: float, center_x: float, plan):
 	sky_quad.size = Vector2(span*maxf(2.0,aspect)*1.06,span*1.06)
 	var nearest := clampi(roundi(center_y/3.8-0.5),0,floor_count-1)
 	var covered := mini(5,floor_count)
@@ -100,8 +100,10 @@ func fit_lights(center_y: float, floor_count: int, span: float, aspect: float):
 	for i in practicals.size():
 		var f := first+i/2
 		var lamp := practicals[i]
-		lamp.position = Vector3(-10.0 if i%2==0 else 10.0,f*3.8+2.66,1.6)
-		lamp.visible = close_shadows and f<floor_count and absf(f*3.8+1.9-center_y)<span*.64+3.8
+		var x := center_x+(-9.5 if i%2==0 else 9.5)
+		if f<floor_count: x = clampf(x,(plan.left[f]+.5)*plan.TILE,(plan.right[f]-.5)*plan.TILE)
+		lamp.position = Vector3(x,f*3.8+2.66,1.6)
+		lamp.visible = close_shadows and f<floor_count and plan.right[f]>plan.left[f] and absf(f*3.8+1.9-center_y)<span*.64+3.8
 		lamp.shadow_enabled = lamp.visible and f==nearest
 
 func update_time(minutes: float):

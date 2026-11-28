@@ -7,6 +7,7 @@ const Growth = preload("res://career/growth.gd")
 const Venues = preload("res://career/venues.gd")
 const Credit = preload("res://career/credit.gd")
 const Utilities = preload("res://career/utilities.gd")
+const Plan = preload("res://career/floor_plan.gd")
 const LEVELS := Growth.MAX_LEVELS
 const PHASES := ["Morning arrivals", "Lunch at the café", "Back to work", "Evening departures", "Overnight"]
 const DEPARTURES := [420, 705, 795, 1040]
@@ -48,7 +49,8 @@ var summary := "Plan the morning, then open the station."
 var receipt := {}
 var site_id := "interchange"
 var creative := false
-var operations := HotelService.new(LEVELS * 2)
+var layout := Plan.new()
+var operations := HotelService.new(Plan.SLOTS)
 var transport := Transport.new(LEVELS)
 var venues := Venues.new()
 var credit := Credit.new()
@@ -61,10 +63,11 @@ var service_misses := 0
 var visitor_misses := 0
 var visitor_sales := 0
 var visitor_purchases := PackedInt32Array()
+var day_cafes: Array[int] = []
 
 func _init(site := "interchange"):
 	site_id = site if site in Sites.IDS else "interchange"
-	rooms.resize(LEVELS * 2)
+	rooms.resize(Plan.SLOTS)
 	rooms.fill("Empty")
 	findings.resize(rooms.size())
 	findings.fill("No journeys recorded yet.")
@@ -86,6 +89,7 @@ func _init(site := "interchange"):
 	occupancy[4] = 15
 	occupancy[5] = 15
 	Sites.configure(self, site_id)
+	layout.lift_top = floors_built-1
 	sim = make_transit([])
 
 func make_transit(itinerary: Array):
@@ -94,13 +98,26 @@ func make_transit(itinerary: Array):
 		"district_height": LEVELS, "cars_per_district": cars, "car_capacity": Growth.LOCAL_SEATS[grade],
 		"floors_per_second": 1, "door_seconds": 3, "served_stops": stops, "stairs_above": stairs}
 	transport.configure(settings)
-	if transport.built(): settings.express_capacity = Growth.EXPRESS_SEATS[grade]
+	if transport.built():
+		settings.express_capacity = Growth.EXPRESS_SEATS[grade]
+		settings.transfer_walk_seconds = ceili(absf(layout.express_x()-layout.lift_x())/1.5)
 	return Transit.new("baseline", 4061, settings, itinerary)
 
 func set_mode(mode: String):
-	creative = mode in ["creative","example"]
-	if mode == "example": Growth.example(self)
+	creative = mode in ["creative","example","creative_plot"]
+	if mode in ["plot","creative_plot"]:
+		layout.blank(self)
+		summary = "Drag a street lobby to start your tower."
+		sim = make_transit([])
+	elif mode == "example":
+		Growth.example(self)
+		layout.lift_top = floors_built-1
 	else: sim = make_transit([])
+
+func units_in_use() -> Array:
+	var units := []
+	for f in floors_built: units.append_array(layout.units_on(f))
+	return units
 
 func can_afford(cost: int) -> bool:
 	return creative or cash >= cost
@@ -130,40 +147,58 @@ func purchase(cost: int) -> bool:
 	return true
 
 func build_unit(unit: int, kind: String) -> bool:
-	if unit <= 0 or unit >= floors_built * 2 or rooms[unit] != "Empty" or not ROOMS.has(kind):
+	if unit <= 0 or unit >= rooms.size() or not layout.street_ready(self) or rooms[unit] != "Empty" or not ROOMS.has(kind):
 		return false
-	if not can_build_kind(kind):
+	var f := Plan.floor_of(unit)
+	var col := layout.column_of(unit)
+	var tiles: int = 4 if unit < Plan.ORIGINAL else Plan.WIDTH[kind]
+	if f >= floors_built or unit != layout.anchor(f,col) or not layout.available(self,f,col,col+tiles) or not can_build_kind(kind):
 		return false
 	if not purchase(ROOMS[kind][0]):
 		return false
+	install_unit(unit,kind,tiles)
+	return true
+
+func install_unit(unit: int, kind: String, tiles: int):
+	layout.remember(unit,tiles)
 	rooms[unit] = kind
 	occupancy[unit] = 0 if kind == "Hotel" else ceili(ROOMS[kind][1] * 0.55)
 	operations.dirty[unit] = 0
 	rent[unit] = 1
 	satisfaction[unit] = 70
 	findings[unit] = "Newly opened."
-	return true
 
 func demolish(unit: int) -> bool:
-	if unit <= 0 or unit >= floors_built * 2 or rooms[unit] == "Empty" or not purchase(150):
+	if unit <= 0 or unit >= rooms.size() or rooms[unit] == "Empty" or not purchase(Plan.CLEAR_COST):
 		return false
+	clear_unit(unit)
+	return true
+
+func clear_unit(unit: int):
+	layout.forget(unit)
 	rooms[unit] = "Empty"
 	occupancy[unit] = 0
 	operations.dirty[unit] = 0
 	venues.records.erase(unit)
 	findings[unit] = "Available to build."
-	return true
+
+func next_floor_price() -> int:
+	var top := floors_built-1
+	return layout.deck_cost(layout.left[top],layout.right[top],true)
 
 func add_floor() -> bool:
-	if floors_built >= floor_limit() or not purchase(1300):
+	if not layout.street_ready(self) or floors_built >= floor_limit() or not purchase(next_floor_price()):
 		return false
+	layout.left[floors_built] = layout.left[floors_built-1]
+	layout.right[floors_built] = layout.right[floors_built-1]
 	floors_built += 1
 	return true
 
 func copy_floor_price(f: int) -> int:
 	if f <= 0 or f >= floors_built or floors_built >= floor_limit(): return -1
-	var cost := 1300 + (250 if stops[f] else 0)
-	for unit in range(f*2,f*2+2):
+	if not layout.covers(floors_built-1,layout.left[f],layout.right[f]): return -1
+	var cost := layout.deck_cost(layout.left[f],layout.right[f],true) + (250 if stops[f] else 0)
+	for unit: int in layout.units_on(f):
 		var kind := rooms[unit]
 		if kind != "Empty":
 			if not can_build_kind(kind): return -1
@@ -175,33 +210,35 @@ func copy_floor(f: int) -> bool:
 	if cost < 0 or not purchase(cost): return false
 	var new_floor := floors_built
 	floors_built += 1
+	layout.left[new_floor] = layout.left[f]
+	layout.right[new_floor] = layout.right[f]
 	stops[new_floor] = stops[f]
-	for bay in 2:
-		var source := f*2+bay
-		var dest := new_floor*2+bay
+	if stops[f]: layout.lift_top = new_floor
+	for source: int in layout.units_on(f):
 		var kind := rooms[source]
-		rooms[dest] = kind
+		if kind == "Empty": continue
+		var dest := layout.anchor(new_floor,layout.column_of(source))
+		install_unit(dest,kind,layout.width(source))
 		rent[dest] = rent[source]
-		if ROOMS.has(kind):
-			occupancy[dest] = 0 if kind == "Hotel" else ceili(ROOMS[kind][1]*0.55)
-			satisfaction[dest] = 70
-			findings[dest] = "Newly opened."
 	return true
 
 func toggle_stop(f: int) -> bool:
-	if f <= 0 or f >= floors_built or not purchase(0 if stops[f] else 250):
+	var col := floori(layout.lift_x()/Plan.TILE)
+	if f <= 0 or f >= floors_built or not layout.lift_installed or not layout.covers(f,col,col+1) or not purchase(0 if stops[f] else 250):
 		return false
 	stops[f] = not stops[f]
+	if stops[f]: layout.lift_top = maxi(f,layout.lift_top)
 	return true
 
 func add_stair(f: int) -> bool:
-	if f < 1 or f >= floors_built or stairs[f-1] or not purchase(450):
-		return false
-	stairs[f-1] = true
-	return true
+	if f < 1 or f >= floors_built: return false
+	var col := clampi(-4,layout.left[f],layout.right[f]-1)
+	var placed := layout.apply(self,"Stairs",Vector2i(col,f),Vector2i(col,f))
+	if placed.ok and col == -4: layout.stair_columns[f-1] = Plan.DEFAULT_COLUMN
+	return placed.ok
 
 func add_car() -> bool:
-	if cars >= 3 or not purchase(2700):
+	if not layout.lift_installed or cars >= 3 or not purchase(2700):
 		return false
 	cars += 1
 	return true
@@ -247,7 +284,7 @@ func mobility_for(person: int) -> int:
 	return Transit.GENERAL_ROUTE
 
 func start_day() -> bool:
-	if phase != -1:
+	if phase != -1 or not layout.street_ready(self):
 		return false
 	visits.resize(rooms.size())
 	visits.fill(0)
@@ -266,7 +303,7 @@ func start_day() -> bool:
 	service_misses = 0
 	visitor_misses = 0
 	visitor_sales = 0
-	for unit in range(floors_built * 2):
+	for unit: int in units_in_use():
 		for person in occupancy[unit]:
 			if rooms[unit] != "Hotel" and not Sites.attends(site_id, day, rooms[unit], person):
 				continue
@@ -279,12 +316,12 @@ func start_day() -> bool:
 			crew_by_person[home.size()] = worker
 			home.append(target)
 			current_unit.append(0)
-	var cafes: Array[int] = []
-	for unit in range(floors_built * 2):
-		if rooms[unit] == "Café": cafes.append(unit)
-	if not cafes.is_empty():
+	day_cafes.clear()
+	for unit: int in units_in_use():
+		if rooms[unit] == "Café": day_cafes.append(unit)
+	if not day_cafes.is_empty():
 		for i in Sites.visitors(site_id,day):
-			var cafe := cafes[(day+i)%cafes.size()]
+			var cafe := day_cafes[(day+i)%day_cafes.size()]
 			visitor_by_person[home.size()] = cafe
 			home.append(cafe)
 			current_unit.append(0)
@@ -311,8 +348,11 @@ func activity() -> String:
 
 func nearest_cafe(unit: int) -> int:
 	var best := -1
-	for i in range(floors_built * 2):
-		if rooms[i] == "Café" and (best == -1 or absi(i / 2 - unit / 2) < absi(best / 2 - unit / 2)):
+	var distance := INF
+	for i: int in day_cafes:
+		var candidate := absf(Plan.floor_of(i)-Plan.floor_of(unit))*48 + absf(layout.center(i)-layout.center(unit))/Plan.TILE
+		if candidate < distance:
+			distance = candidate
 			best = i
 	return best
 
@@ -321,7 +361,7 @@ func begin_phase():
 	trips = []
 	var itinerary: Array = []
 	if phase == 3:
-		for unit in range(floors_built * 2):
+		for unit: int in units_in_use():
 			if rooms[unit] == "Hotel":
 				for i in operations.reserve(self, unit):
 					home.append(unit)
@@ -358,13 +398,19 @@ func begin_phase():
 		if source == target:
 			continue
 		trips.append([person, source, target])
-		itinerary.append([source / 2, target / 2, person, mobility_for(person)])
+		var entrance_walk := extra_walk(source)
+		var exit_walk := extra_walk(target)
+		itinerary.append([Plan.floor_of(source), Plan.floor_of(target), person, mobility_for(person), entrance_walk, exit_walk])
 	var old = sim
 	sim = make_transit(itinerary)
 	if old != null:
 		for i in mini(old.cars.size(), sim.cars.size()):
 			sim.cars[i].floor_index = old.cars[i].floor_index
 			sim.cars[i].previous_floor = old.cars[i].floor_index
+
+func extra_walk(unit: int) -> int:
+	var distance := absf(layout.center(unit)-layout.lift_x())
+	return ceili(maxf(0.0,distance-2*Plan.TILE)/1.5)
 
 func tick():
 	if phase < 0:
@@ -432,7 +478,8 @@ func settle():
 	var utility_loss := 0
 	var visitor_receipts := 0
 	var wages := operations.wages(self)
-	var upkeep: int = floors_built * 58 + cars * 110 + wages + transport.upkeep() + credit.interest() + utilities.upkeep()
+	var upkeep: int = (cars * 110 if layout.lift_installed else 0) + wages + transport.upkeep() + credit.interest() + utilities.upkeep()
+	for f in floors_built: upkeep += ceili(58.0*(layout.right[f]-layout.left[f])/8)
 	var hotel_income := 0
 	for connected in stairs:
 		if connected: upkeep += 8
@@ -440,7 +487,7 @@ func settle():
 	var leased := 0
 	var lost := service_misses + visitor_misses
 	var population := 0
-	for unit in range(floors_built * 2):
+	for unit: int in units_in_use():
 		var kind := rooms[unit]
 		if not ROOMS.has(kind):
 			continue
@@ -464,8 +511,13 @@ func settle():
 			continue
 		var duration := wait_total[unit] / maxi(1, attempted[unit] - missed[unit])
 		var failures := float(missed[unit]) / maxi(1, attempted[unit])
-		var noise := 8 if kind != "Office" and rooms[unit ^ 1] == "Café" else 0
-		var show_noise := venues.noise(unit,rooms)
+		var noise := 0
+		if kind != "Office":
+			var f := Plan.floor_of(unit)
+			var col := layout.column_of(unit)
+			for adjacent: int in [layout.room_at(self,f,col-1),layout.room_at(self,f,col+layout.width(unit))]:
+				if adjacent >= 0 and rooms[adjacent] == "Café": noise = 8
+		var show_noise := venues.noise(unit,self)
 		var score := clampi(roundi(92 - duration * 0.9 - failures * 85 - (rent[unit] - 1) * 14 - noise - show_noise - utilities.quality_loss(unit)), 0, 100)
 		if kind == "Hotel":
 			var refusal_ratio := float(operations.denied[unit]) / maxi(1, operations.requesting[unit])
@@ -515,7 +567,7 @@ func settle():
 	receipt.merge({"hotel_income":hotel_income,"housekeeping":wages,"interest":credit.interest(),
 		"utility_upkeep":utilities.upkeep(),"utility_lost_sales":utility_loss,"hotel_checkins":0,
 		"hotel_checkouts":0,"hotel_cleaned":0,"hotel_denied":0,"hotel_unreachable":0,"visitor_sales":visitor_sales})
-	for unit in range(floors_built*2):
+	for unit: int in units_in_use():
 		receipt.hotel_checkins += operations.arrived[unit]
 		receipt.hotel_checkouts += operations.departed[unit]
 		receipt.hotel_cleaned += operations.cleaned[unit]

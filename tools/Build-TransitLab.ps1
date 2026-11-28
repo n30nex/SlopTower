@@ -12,7 +12,8 @@ $pkgName = 'SlopTower-TransitLab-0.1.0-Windows-x64'
 $readme = 'Readme-Windows.txt'
 $members = @('SlopTower.exe','SlopTower.pck','README.txt','Godot-Licenses.txt')
 if ($Preview -eq 'StationHouse') {
-    $pkgName = 'SlopTower-StationHouse-0.2.0-Windows-x64'
+    $versionLine = Select-String -LiteralPath (Join-Path $project 'project.godot') -Pattern '^config/version="([0-9.]+)"$'
+    $pkgName = 'SlopTower-StationHouse-' + $versionLine.Matches[0].Groups[1].Value + '-Windows-x64'
     $readme = 'Readme-StationHouse.txt'
 } else {
     $members += 'Measure-Transit.ps1'

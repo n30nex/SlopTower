@@ -53,6 +53,7 @@ func run() -> Array:
 	invalid.units[0][0] = "Office"
 	expect(Saves.restore(invalid) == null, "Damaged save is rejected")
 	check_hospitality()
+	mistakes.append_array(preload("res://career/check_construction.gd").new().run())
 	mistakes.append_array(preload("res://career/check_transport.gd").new().run())
 	mistakes.append_array(preload("res://career/check_growth.gd").new().run())
 	mistakes.append_array(preload("res://career/check_credit.gd").new().run())

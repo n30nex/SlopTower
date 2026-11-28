@@ -25,22 +25,27 @@ func _ready():
 	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	detail.custom_minimum_size = Vector2(480,65)
 	body.add_child(detail)
-	for label_text in ["Career  ·  Earn money and permits","Creative  ·  Build freely","Creative  ·  Explore a populated 220-floor tower"]:
+	for label_text in ["Career  ·  Take over the existing tower","Creative  ·  Remodel the existing tower","Creative  ·  Explore a populated 220-floor tower","Career  ·  Build on a vacant lot","Creative  ·  Build on a vacant lot"]:
 		modes.add_item(label_text)
+	modes.select(3)
 	modes.add_theme_font_size_override("font_size",18)
 	body.add_child(modes)
 	var note := Label.new()
 	note.text = "Save the current tower first if you want to return to it."
 	body.add_child(note)
 	options.item_selected.connect(update_description)
+	modes.item_selected.connect(func(_index): update_description(options.selected))
 	confirmed.connect(func(): chosen.emit(Sites.IDS[options.selected]))
 	update_description(0)
 
 func update_description(index: int):
 	detail.text = Sites.description(Sites.IDS[index])
+	if mode_id() in ["plot","creative_plot"]:
+		var district := "commuter station" if index==0 else "waterfront market"
+		detail.text = "An empty site beside the %s. Set the street entrance, lay floors and connect tenants to transport." % district
 
 func mode_id() -> String:
-	return ["career","creative","example"][maxi(0,modes.selected)]
+	return ["career","creative","example","plot","creative_plot"][maxi(0,modes.selected)]
 
 func present(_host = null):
 	popup_centered(Vector2i(560,325))

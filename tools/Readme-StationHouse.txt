@@ -1,22 +1,36 @@
-SlopTower | Station House 0.2.0
+SlopTower | Station House 0.3.0
 
 Extract the whole ZIP and open SlopTower.exe. Keep SlopTower.pck beside it.
-The game runs offline. The first tower overlooks a commuter station. Under
-Tower > New tower you can choose Harbour Market, build freely in Creative,
-or open a populated, 220-floor example.
+The game runs offline. You start with a vacant lot beside a commuter station.
+Tower > New tower also offers a waterfront site, furnished starter buildings,
+creative construction and a populated 220-floor example.
 
 Playing your first day
-  1. Click the second floor and connect stairs below it in the Transit tab.
-     Do the same on the third floor to give short trips a walking route.
-  2. Open the day. Watch the morning queue, click a person to inspect their
-     journey, then follow the offices' lunch traffic to the ground-floor cafe.
-  3. At the next dawn, compare rents, sales, upkeep and satisfaction. Spend
-     earnings on floors, tenants or service and open again. Your permit grows
-     from 12 floors to 220 across five ratings.
+  1. Drag a four-tile Lobby along the street. The Floor tool activates.
+     Drag from its edge to widen the ground floor, then draw a supported row
+     one storey above. Each storey can have its own width.
+  2. Choose Office and click four free tiles upstairs. Choose Cafe to fit a
+     two-tile cafe beside the lobby. Drag a tenant tool to buy several units.
+     The outline and estimate show exactly what the stroke will buy.
+  3. Connect the office. Click the upper floor with Stairs, or drag the Shaft
+     tool up from the street. The local lift opens every stop in the run.
+     An Express drag opens the endpoints. Click within its shaft to add a stop.
+  4. Open the day. Tenants travel to work and lunch, and pay rent. At dawn,
+     inspect the accounts and expand. The site is 48 tiles wide, with permits
+     from 12 to 220 storeys. Existing tower saves open with their original bays.
+
+Construction controls
+  B                  Open or close the construction palette during planning
+  Left click / drag  Place the previewed footprint
+  Escape             Cancel the stroke and return to inspection
+  Right click        Cancel a stroke or close the palette
+  Ctrl+Z             Undo your last construction stroke before further changes
+  Room / floor       Clear a tenant or trim an exposed, unsupported edge
+  Transport          Remove a flight or shorten a shaft from the chosen floor
 
 Camera
   Wheel or pinch     Zoom around the pointer
-  Drag, WASD, arrows Pan across the section
+  Middle/right drag, WASD, arrows   Pan, including while building
   Double-click / F   Focus a bay / focus the selected bay
   Home               Frame the tower
   Ctrl+G             Enter a floor number, then press Enter

@@ -16,7 +16,7 @@ foreach ($name in 'export_presets.cfg','morning_220.json','simulation.gd','secti
 Copy-Item -Recurse -LiteralPath (Join-Path $source 'career') -Destination $stage
 $project = [IO.File]::ReadAllText((Join-Path $source 'project.godot'))
 $project = $project.Replace('SlopTower Transit Lab','SlopTower Station House').Replace('res://main.tscn','res://career/station.tscn')
-$project = $project.Replace('SlopTower/TransitLab','SlopTower/StationHouse').Replace('config/version="0.1.0"','config/version="0.2.0"')
+$project = $project.Replace('SlopTower/TransitLab','SlopTower/StationHouse').Replace('config/version="0.1.0"','config/version="0.3.0"')
 $project = $project.Replace('renderer/rendering_method="gl_compatibility"','renderer/rendering_method="forward_plus"')
 $project = $project.Replace('anti_aliasing/quality/msaa_3d=1',@'
 anti_aliasing/quality/msaa_3d=1

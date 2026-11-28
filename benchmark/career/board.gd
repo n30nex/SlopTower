@@ -1,6 +1,7 @@
 extends "res://section.gd"
 const Lighting = preload("res://career/lighting.gd")
 const Actors = preload("res://career/actors.gd")
+const Plan = preload("res://career/floor_plan.gd")
 const DETAIL_SPAN := 105.0
 
 var house
@@ -15,7 +16,6 @@ var doors := MultiMeshInstance3D.new()
 var goal_span := 32.0
 var goal_focus := Vector2.ZERO
 var framed := false
-var last_floor_count := 0
 var actor_count := 0
 var watched_person := -1
 var visible_people := {}
@@ -25,14 +25,17 @@ var watched_foot := Vector3.ZERO
 var linear_palette := false
 var escalator_mesh := BoxMesh.new()
 var escalator_finish := ShaderMaterial.new()
-const ESCALATOR_X := 16.15
 const ESCALATOR_RUN := 4.25
 const TREADS := 14
+var room_origin := 0.0
+var room_scale := 1.0
 
 func box(parts: Array, x: float, y: float, z: float, w: float, h: float, d: float, color: Color):
-	super.box(parts,x,y,z,w,h,d,color.srgb_to_linear() if linear_palette else color)
+	super.box(parts,room_origin+x*room_scale,y,z,w*room_scale,h,d,color.srgb_to_linear() if linear_palette else color)
 
 func rod(parts: Array, a: Vector3, b: Vector3, width: float, color: Color):
+	a.x = room_origin+a.x*room_scale
+	b.x = room_origin+b.x*room_scale
 	var edge := b-a
 	var basis := Basis(Quaternion(Vector3.UP,edge.normalized()))*Basis.from_scale(Vector3(width,edge.length(),width))
 	parts.append([Transform3D(basis,(a+b)*0.5),color.srgb_to_linear() if linear_palette else color])
@@ -103,7 +106,9 @@ func title_3d(caption: String, pos: Vector3, height: float) -> Label3D:
 	sign.pixel_size = height / 64
 	sign.outline_size = 0
 	sign.modulate = Color("#f4e3bc")
+	pos.x = room_origin+pos.x*room_scale
 	sign.position = pos
+	sign.scale *= minf(1.0,room_scale)
 	sign.double_sided = false
 	sign.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	sign_parent.add_child(sign)
@@ -130,6 +135,7 @@ func build_city():
 					var target: Array = lit_windows if (i+col+tier+layer*7)%3 != 0 else blocks
 					box(target,x+col*width*0.29,tier*2.9,z+3.54,width*0.18,1.25,0.1,facade.darkened(0.16))
 	box(blocks,0,-4.0,-8,260,3.0,100,Color("#485f65"))
+	box(blocks,0,-.31,.5,(Plan.EAST-Plan.WEST)*Plan.TILE,.38,8.5,Color("#647b78"))
 	box(blocks,0,-1.35,0,43,2.4,10.2,DARK)
 	for x in range(-19,20,4):
 		box(blocks,x,-1.4,5.17,3.1,0.75,0.11,Color("#8faeaa"))
@@ -159,24 +165,26 @@ func build_city():
 	batch(horizon,outer_city)
 	batch(glazing,outer_city).material_override = lighting.window_light
 
-func floor_plate(parts: Array, floor_no: int, y: float, width: float, height: float, depth: float, ink: Color):
-	var stairs_cut: bool = floor_no>0 and house.stairs[floor_no-1]
-	var escalator_cut: bool = floor_no>0 and house.transport.escalator_links[floor_no-1]
-	if not stairs_cut and not escalator_cut:
-		box(parts,0,y,0,width,height,depth,ink)
+func floor_plate(parts: Array, f: int, y: float, west: float, east: float, height: float, depth: float, ink: Color):
+	var cuts: Array[float] = []
+	if f>0 and house.stairs[f-1]: cuts.append(house.layout.stair_x(f-1))
+	if f>0 and house.transport.escalator_links[f-1]: cuts.append(house.layout.escalator_x(f-1))
+	var center := (west+east)*.5
+	if cuts.is_empty():
+		box(parts,center,y,0,east-west,height,depth,ink)
 		return
+	cuts.sort()
 	var back_edge := -depth*.5
 	var front_edge := depth*.5
 	var opening_z := 1.24
-	box(parts,0,y,(back_edge+opening_z)*.5,width,height,opening_z-back_edge,ink)
-	var middle_left := -15.15 if stairs_cut else -width*.5
-	var middle_right := 14.49 if escalator_cut else width*.5
+	box(parts,center,y,(back_edge+opening_z)*.5,east-west,height,opening_z-back_edge,ink)
 	var z := (opening_z+front_edge)*.5
-	box(parts,(middle_left+middle_right)*.5,y,z,middle_right-middle_left,height,front_edge-opening_z,ink)
-	for side in [-1,1]:
-		if (side<0 and stairs_cut) or (side>0 and escalator_cut):
-			var lip := width*.5-17.92
-			box(parts,side*(width*.5-lip*.5),y,z,lip,height,front_edge-opening_z,ink)
+	var edge := west
+	for cut in cuts:
+		var end := clampf(cut-1.82,west,east)
+		if end > edge: box(parts,(edge+end)*.5,y,z,end-edge,height,front_edge-opening_z,ink)
+		edge = maxf(edge,minf(east,cut+1.82))
+	if east>edge: box(parts,(edge+east)*.5,y,z,east-edge,height,front_edge-opening_z,ink)
 
 func rebuild():
 	if is_instance_valid(architecture):
@@ -192,18 +200,27 @@ func rebuild():
 		var panes: Array = []
 		for f in range(first,last):
 			var y := f*H
-			floor_plate(shell,f,y-.16,38,.38,8,DARK)
-			floor_plate(shell,f,y+.06,37.7,.15,7.9,TILE)
-			box(shell,0,y+1.72,-3.7,37.5,3.4,0.22,Color("#6f8688"))
-			box(shell,0,y-0.10,3.99,38.2,0.13,.18,BRASS if f%10==0 else STEEL)
-			for side in 2:
-				var kind: String = house.rooms[f*2+side]
-				var x := -10.1 if side==0 else 10.1
-				box(shell,x+(-8.4 if side==0 else 8.4),y+1.8,-0.65,0.33,3.6,6.7,STEEL)
-				for lane in 3:
-					var shaft: Array = panes if kind!="Empty" and (f+lane+side)%3!=0 else facade
-					box(shaft,x+(lane-1)*5.0,y+1.8,2.5,4.55,2.47,.29,Color("#547783"))
-			box(facade,0,y+1.7,2.3,2.55,3.21,.3,DARK)
+			var west: float = house.layout.left[f]*Plan.TILE
+			var east: float = house.layout.right[f]*Plan.TILE
+			if east <= west: continue
+			var x := (west+east)*.5
+			floor_plate(shell,f,y-.16,west,east,.38,8,DARK)
+			floor_plate(shell,f,y+.06,west+.05,east-.05,.15,7.9,TILE)
+			box(shell,x,y+1.72,-3.7,east-west-.2,3.4,0.22,Color("#6f8688"))
+			box(shell,x,y-0.10,3.99,east-west+.2,.13,.18,BRASS if f%10==0 else STEEL)
+			for end_x in [west+.16,east-.16]:
+				box(shell,end_x,y+1.8,-.65,.33,3.6,6.7,STEEL)
+			for section: Vector3i in house.layout.sections(house,f):
+				for col in range(section.x,section.x+section.y):
+					var target: Array = panes if section.z >= 0 and posmod(f+col,3)!=0 else facade
+					box(target,Plan.world_x(col),y+1.8,2.5,Plan.TILE-.45,2.47,.29,Color("#547783"))
+			if house.layout.lift_installed and f <= house.layout.lift_top:
+				box(facade,house.layout.lift_x(),y+1.7,2.3,2.55,3.21,.3,DARK)
+			# Cap exposed ledges as well as the roof of a setback tower.
+			var next_west: float = house.layout.left[f+1]*Plan.TILE if f+1<house.floors_built else east
+			var next_east: float = house.layout.right[f+1]*Plan.TILE if f+1<house.floors_built else east
+			if next_west>west: box(shell,(west+next_west)*.5,y+H-.13,0,next_west-west,.31,8.2,STEEL)
+			if east>next_east: box(shell,(east+next_east)*.5,y+H-.13,0,east-next_east,.31,8.2,STEEL)
 		var distant := Node3D.new()
 		architecture.add_child(distant)
 		batch(facade,distant)
@@ -212,21 +229,20 @@ func rebuild():
 		groups.append({"start":first,"end":last,"shell":batch(shell,architecture),"far":distant,"detail":null})
 	var crown: Array = []
 	var roof: float = house.floors_built*H
-	box(crown,0,roof,-0.1,38.6,0.6,8.3,STEEL)
-	if house.floors_built>=18:
+	var top: int = house.floors_built-1
+	if house.floors_built>=18 and house.layout.right[top]-house.layout.left[top]>=6:
+		room_origin = (house.layout.right[top]+house.layout.left[top])*Plan.TILE*.5
 		box(crown,-1.6,roof+1.5,-.64,23,2.8,6.3,DARK)
 		box(crown,-1.6,roof+3.07,-.64,23.4,.32,6.6,BRASS)
 		box(crown,-2.9,roof+4.03,-.71,12,1.7,4.2,STEEL)
 		for mast in [-6.3,1.3]:
 			box(crown,mast,roof+6.92,-.8,.30,5.9,.33,BRASS)
 			box(crown,mast,roof+9.9,-.8,.49,.37,.51,LIGHT)
-	batch(crown,architecture)
+		room_origin = 0
+	if not crown.is_empty(): batch(crown,architecture)
 	if not framed:
 		fit_tower(true)
-	elif last_floor_count != house.floors_built:
-		fit_tower(false)
 	update_visible_geometry()
-	last_floor_count = house.floors_built
 	highlight(picked)
 	redraw_traffic()
 
@@ -258,14 +274,16 @@ func build_detail(group: Dictionary):
 	var has_express: bool = house.transport.built()
 	for f: int in range(group.start,group.end):
 		var y: float = f * H
-		for side in 2:
-			var unit: int = f*2 + side
-			var kind: String = house.rooms[unit]
-			var x: float = -10.1 if side == 0 else 10.1
+		for section: Vector3i in house.layout.sections(house,f):
+			var unit := section.z
+			var kind: String = house.rooms[unit] if unit >= 0 else "Empty"
+			room_origin = (section.x+section.y*.5)*Plan.TILE
+			room_scale = minf(1.5,section.y*.25)
+			var x := 0.0
 			if kind != "Empty":
 				for lamp_x in [-4.5,3.5]:
 					box(lamps,x+lamp_x,y+3.26,-0.4,3.8,0.11,0.24,LIGHT)
-			var accent := Color("#758e91") if side==0 else Color("#b68a68")
+			var accent := Color("#758e91") if posmod(section.x,8)<4 else Color("#b68a68")
 			box(kit,x,y+0.96,-3.4,16.2,1.69,0.13,accent.darkened(0.11))
 			box(kit,x,y+2.05,-3.02,7.0,0.82,0.18,DARK)
 			title_3d("CONCOURSE" if kind == "Lobby" else ("FOR LEASE" if kind == "Empty" else kind.to_upper()),Vector3(x,y+2.06,-2.86),0.49)
@@ -337,25 +355,31 @@ func build_detail(group: Dictionary):
 						box(kit,sx,y+.52,sz,.94,.21,.67,Color("#96585a"))
 						box(kit,sx,y+.80,sz+.28,.94,.47,.16,Color("#96585a"))
 						box(kit,sx,y+.28,sz,.25,.37,.34,DARK)
-		box(kit,0,y+1.67,-2.7,3.4,3.21,0.44,DARK)
-		for edge_x in [-1.5,1.5]:
-			box(kit,edge_x,y+1.6,-2.35,0.15,3.18,0.28,BRASS)
-		box(kit,0,y+3.09,-2.21,0.88,0.19,0.2,LIGHT if house.stops[f] else DARK)
-		if has_express:
+		room_scale = 1
+		room_origin = house.layout.lift_x()
+		if house.layout.lift_installed and f <= house.layout.lift_top:
+			box(kit,0,y+1.67,-2.7,3.4,3.21,0.44,DARK)
+			for edge_x in [-1.5,1.5]:
+				box(kit,edge_x,y+1.6,-2.35,0.15,3.18,0.28,BRASS)
+			box(kit,0,y+3.09,-2.21,0.88,0.19,0.2,LIGHT if house.stops[f] else DARK)
+		if has_express and f <= house.transport.express_stops.rfind(true):
+			room_origin = house.layout.express_x()-2.48
 			box(kit,2.48,y+1.61,-2.7,1.57,3.15,.35,DARK)
 			for rail in [-.67,.67]:
 				box(kit,2.48+rail,y+1.77,-1.88,.105,3.51,.16,Color("#6eaeaa"))
 			if house.transport.express_stops[f]:
 				title_3d("E",Vector3(2.48,y+2.95,-1.1),.33)
+		room_origin = 0
 		if f > 0 and house.stairs[f-1]:
+			var stair: float = house.layout.stair_x(f-1)
 			for step in 10:
 				var along := step if (f-1)%2==0 else 9-step
-				box(kit,-18.0+along*0.36,y-H+(step+1)*H/10,2.68,0.42,0.25,1.18,BRASS)
-			var left := Vector3(-18,y-H+1.14,3.15)
-			var top := Vector3(-14.76,y+1.10,3.15)
+				box(kit,stair-1.62+along*0.36,y-H+(step+1)*H/10,2.68,0.42,0.25,1.18,BRASS)
+			var left := Vector3(stair-1.62,y-H+1.14,3.15)
+			var top := Vector3(stair+1.62,y+1.10,3.15)
 			if (f-1)%2==1:
-				left.x = -14.76
-				top.x = -18
+				left.x = stair+1.62
+				top.x = stair-1.62
 			rod(kit,left,top,.085,BRASS)
 			for t in [0.0,0.5,1.0]:
 				var at := left.lerp(top,t)
@@ -364,9 +388,10 @@ func build_detail(group: Dictionary):
 			var floor_below := f-1
 			moving_flights.append(floor_below)
 			var sign_x := 1.0 if floor_below%2==0 else -1.0
+			var flight_x: float = house.layout.escalator_x(floor_below)
 			for side in [1.40,2.31,3.22]:
-				var start := Vector3(ESCALATOR_X-sign_x*ESCALATOR_RUN*.5,y-H+.24,side)
-				var end := Vector3(ESCALATOR_X+sign_x*ESCALATOR_RUN*.5,y+.24,side)
+				var start := Vector3(flight_x-sign_x*ESCALATOR_RUN*.5,y-H+.24,side)
+				var end := Vector3(flight_x+sign_x*ESCALATOR_RUN*.5,y+.24,side)
 				rod(kit,start,end,.28,STEEL)
 				rod(kit,start+Vector3.UP*.85,end+Vector3.UP*.85,.12,DARK)
 				for rail_at in [0.04,0.50,0.96]:
@@ -386,11 +411,11 @@ func build_escalator_treads(parent: Node3D, floors: Array[int]):
 	steps.instance_count = floors.size()*2*TREADS
 	var bottom: int = floors.front()
 	var top: int = floors.back()
-	steps.custom_aabb = AABB(Vector3(13.3,bottom*H-0.5,1.2),Vector3(6.0,(top-bottom+1)*H+1.5,2.3))
+	steps.custom_aabb = AABB(Vector3(Plan.WEST*Plan.TILE,bottom*H-0.5,1.2),Vector3((Plan.EAST-Plan.WEST)*Plan.TILE,(top-bottom+1)*H+1.5,2.3))
 	var i := 0
 	for f in floors:
 		for lane in 2:
-			var foot := Vector3(ESCALATOR_X,f*H+.19,1.85+lane*.91)
+			var foot := Vector3(house.layout.escalator_x(f),f*H+.19,1.85+lane*.91)
 			for step in TREADS:
 				steps.set_instance_transform(i,Transform3D(Basis.IDENTITY,foot))
 				steps.set_instance_custom_data(i,Color(float(step)/TREADS,float(f%2),float(lane),1.0))
@@ -401,12 +426,19 @@ func build_escalator_treads(parent: Node3D, floors: Array[int]):
 
 func highlight(unit: int):
 	picked = unit
-	cursor.position = Vector3(-10.1 if unit%2 == 0 else 10.1, (unit/2)*H+0.13,4.06)
+	var f := Plan.floor_of(unit)
+	var col: int = house.layout.column_of(unit)
+	cursor.visible = f < house.floors_built and house.layout.covers(f,col,col+1)
+	var w: int = house.layout.width(unit) if house.rooms[unit] != "Empty" else mini(4 if unit < Plan.ORIGINAL else 1,house.layout.right[f]-col)
+	cursor.position = Vector3(house.layout.center(unit,w),f*H+0.13,4.06)
+	cursor.scale.x = maxf(1,w*Plan.TILE-.55)
 
 func fit_tower(instant := false):
 	var aspect := get_viewport().get_visible_rect().size.aspect()
-	goal_span = maxf(42.5 / maxf(0.55,aspect*0.73),house.floors_built*H*1.24+5)
-	goal_focus = Vector2(0,house.floors_built*H*0.48)
+	var width: float = (house.layout.right[0]-house.layout.left[0])*Plan.TILE
+	if width == 0: width = 54.0
+	goal_span = maxf((width+4.5) / maxf(0.55,aspect*0.73),house.floors_built*H*1.24+5)
+	goal_focus = Vector2((house.layout.left[0]+house.layout.right[0])*Plan.TILE*.5,house.floors_built*H*0.48)
 	if instant:
 		span = goal_span
 		focus = goal_focus
@@ -415,7 +447,7 @@ func fit_tower(instant := false):
 
 func focus_bay():
 	goal_span = 13.0
-	goal_focus = Vector2(-10.1 if picked%2 == 0 else 10.1,(picked/2+0.5)*H)
+	goal_focus = Vector2(cursor.position.x,(Plan.floor_of(picked)+0.5)*H)
 
 func apply_camera():
 	var aspect := get_viewport().get_visible_rect().size.aspect()
@@ -423,11 +455,11 @@ func apply_camera():
 	var center := Vector3(focus.x+span*aspect*0.115,focus.y,0)
 	camera.position = center+Vector3(0.14,0.15,1.0).normalized()*(span+35)
 	camera.look_at(center)
-	lighting.fit_lights(focus.y,house.floors_built,span,aspect)
+	lighting.fit_lights(focus.y,house.floors_built,span,aspect,focus.x,house.layout)
 	update_visible_geometry()
 
 func camera_step(delta: float):
-	goal_focus.x = clampf(goal_focus.x,-28,28)
+	goal_focus.x = clampf(goal_focus.x,Plan.WEST*Plan.TILE,Plan.EAST*Plan.TILE)
 	goal_focus.y = clampf(goal_focus.y,-2,house.floors_built*H+6)
 	var k := 1.0-exp(-15.0*delta)
 	if focus.distance_squared_to(goal_focus) > 0.000001 or absf(span-goal_span) > 0.0001:
@@ -442,7 +474,7 @@ func plane_point(point: Vector2) -> Vector3:
 
 func zoom_at(point: Vector2, factor: float):
 	var before := plane_point(point)
-	var new_span := clampf(goal_span*factor,7.5,maxf(80.0,house.floors_built*H*1.42+12))
+	var new_span := clampf(goal_span*factor,7.5,maxf((Plan.EAST-Plan.WEST)*Plan.TILE,house.floors_built*H*1.42+12))
 	var plane_axis := camera.global_basis.z*(4.06/camera.global_basis.z.z)
 	var offset := Vector2(before.x-plane_axis.x,before.y-plane_axis.y)-focus
 	goal_focus += offset*((goal_span-new_span)/span)
@@ -453,9 +485,12 @@ func pan_pixels(from: Vector2, to: Vector2):
 	goal_focus += Vector2(difference.x,difference.y)
 
 func pick_unit(point: Vector2) -> int:
+	var cell := grid_cell(point)
+	return house.layout.select_at(house,cell.y,cell.x) if cell.y >= 0 and cell.y < house.floors_built else -1
+
+func grid_cell(point: Vector2) -> Vector2i:
 	var hit := plane_point(point)
-	var f := floori(hit.y / H)
-	return f*2+int(hit.x>0) if f >= 0 and f < house.floors_built and absf(hit.x)<18.9 else -1
+	return Vector2i(floori(hit.x/Plan.TILE),floori(hit.y/H))
 
 func actor(id: int, action: int, pos: Vector3, yaw: float, can_pick:=true):
 	if actor_count >= people.multimesh.instance_count: return
@@ -529,21 +564,25 @@ func redraw_traffic(alpha := 1.0, motion_time := 0.0):
 			var trip: Array = house.trips[id]
 			var state: int = sim.state[id]
 			var unit: int = trip[2] if state == sim.WALK_OUT else trip[1]
-			var room_x := (-11.0 if unit%2 == 0 else 11.0) + (id%7-3)*0.49
+			var room_x: float = house.layout.center(unit) + (id%7-3)*0.49
 			var express: bool = sim.express_bank>=0 and sim.bank_for[id]==sim.express_bank
-			var boarding_x := 2.48 if express else -0.85
+			var boarding_x: float = house.layout.express_x() if express else house.layout.lift_x()-.85
 			var changing: bool = state==sim.WALK_IN and sim.ride_from[id]!=sim.origin[id]
-			if changing: room_x = -.85 if express else 2.48
+			if changing: room_x = house.layout.lift_x()-.85 if express else house.layout.express_x()
 			var x := 0.0
 			var z := 1.3+(id%5)*0.36
 			var landing_z := -.30
 			var mode: int = sim.arrival_mode[id] if state==sim.WALK_OUT else (approach_mode(id) if state==sim.WALK_IN else state)
 			match mode:
 				sim.ESCALATOR:
-					boarding_x = ESCALATOR_X+(-.5 if f%2==0 else .5)*ESCALATOR_RUN
+					var other_floor: int = sim.ride_from[id] if state==sim.WALK_OUT else sim.destination[id]
+					var link := maxi(0,f-1) if other_floor < f else f
+					boarding_x = house.layout.escalator_x(link)+(-.5 if f%2==0 else .5)*ESCALATOR_RUN
 					landing_z = 1.85 if sim.destination[id]>sim.ride_from[id] else 2.76
 				sim.STAIRS:
-					boarding_x = -18.0 if f%2==0 else -14.76
+					var other_floor: int = sim.ride_from[id] if state==sim.WALK_OUT else sim.destination[id]
+					var link := maxi(0,f-1) if other_floor < f else f
+					boarding_x = house.layout.stair_x(link)+(-1.62 if f%2==0 else 1.62)
 					landing_z = 2.61
 				sim.RIDING:
 					if state==sim.WALK_OUT: landing_z = -1.6
@@ -552,7 +591,8 @@ func redraw_traffic(alpha := 1.0, motion_time := 0.0):
 				z = -0.3 + (rank_no/8)*0.53
 				rank_no += 1
 			else:
-				var t := clampf((sim.now-sim.state_since[id]+alpha)/(sim.TRANSFER_WALK_SECONDS if changing else sim.walk_length[id]),0,1)
+				var seconds: int = sim.exit_walk_length[id] if state == sim.WALK_OUT else sim.walk_length[id]
+				var t := clampf((sim.now-sim.state_since[id]+alpha)/(sim.transfer_walk_seconds if changing else seconds),0,1)
 				x = lerpf(room_x,boarding_x,1.0-t if state == sim.WALK_OUT else t)
 				z = lerpf(z,landing_z,1.0-t if state==sim.WALK_OUT else t)
 				if changing: z = lerpf(-1.05,.43,sin(t*PI))
@@ -564,7 +604,7 @@ func redraw_traffic(alpha := 1.0, motion_time := 0.0):
 				var lower := mini(floori(location),maxi(f,sim.destination[id])-1)
 				var local := clampf(location-lower,0,1)
 				var forward := lower%2==0
-				x = -18.0+3.24*(local if forward else 1.0-local)
+				x = house.layout.stair_x(lower)-1.62+3.24*(local if forward else 1.0-local)
 				y = location*H+0.26
 				z = 2.61
 				face = 1.35 if forward == (sim.destination[id]>f) else -1.35
@@ -579,7 +619,7 @@ func redraw_traffic(alpha := 1.0, motion_time := 0.0):
 				var part := clampf(level-floor_below,0,1)
 				var going_up := dest>origin
 				var left_to_right := floor_below%2==0
-				x = ESCALATOR_X+((part if left_to_right else 1.0-part)-.5)*ESCALATOR_RUN
+				x = house.layout.escalator_x(floor_below)+((part if left_to_right else 1.0-part)-.5)*ESCALATOR_RUN
 				y = level*H+.28
 				z = 1.85 if going_up else 2.76
 				face = 1.46 if left_to_right==going_up else -1.46
@@ -589,13 +629,14 @@ func redraw_traffic(alpha := 1.0, motion_time := 0.0):
 	seated.resize(house.rooms.size())
 	if house.phase < 0:
 		located.clear()
-		for unit in range(visible_low*2,(visible_high+1)*2):
-			if house.rooms[unit] in ["Apartment","Hotel"]:
-				for p in house.occupancy[unit]: located.append(unit)
+		for f in range(visible_low,visible_high+1):
+			for unit: int in house.layout.units_on(f):
+				if house.rooms[unit] in ["Apartment","Hotel"]:
+					for p in house.occupancy[unit]: located.append(unit)
 	var watched_unit := located[watched_person] if house.phase>=0 and watched_person>=0 and watched_person<located.size() else -1
 	for p in located.size():
 		var unit := located[p]
-		if unit<=0 or unit/2<visible_low or unit/2>visible_high: continue
+		if unit<=0 or Plan.floor_of(unit)<visible_low or Plan.floor_of(unit)>visible_high: continue
 		var kind: String = house.rooms[unit]
 		var sleeping: bool = kind in ["Apartment","Hotel"] and (house.clock_minute>=1260 or house.clock_minute<=390)
 		var cleaning := false
@@ -607,9 +648,9 @@ func redraw_traffic(alpha := 1.0, motion_time := 0.0):
 		if not cleaning and seated[unit]>=limit-int(reserve_last): continue
 		var seat := seated[unit]
 		seated[unit] += 1
-		var center_x := -10.1 if unit%2 == 0 else 10.1
+		var center_x: float = house.layout.center(unit)
 		var x: float = center_x + (seat%3-1)*4.8
-		var y := (unit/2)*H+0.15
+		var y := Plan.floor_of(unit)*H+0.15
 		var z := 0.48
 		var facing := 0.40 if seat%2==0 else -0.55
 		var activity := Actors.IDLE
@@ -648,20 +689,22 @@ func redraw_traffic(alpha := 1.0, motion_time := 0.0):
 		else:
 			x = center_x+(seat-3.5)*2.42 if seat>=3 else x+1.55
 			z = 1.53 if seat%2==0 else 0.82
+		x = center_x+(x-center_x)*minf(1.5,house.layout.width(unit)*.25)
 		actor(p,activity,Vector3(x,y,z),facing)
 	if house.phase==4 and house.clock_minute<1320:
 		for unit: int in house.venues.records:
-			if unit/2<visible_low or unit/2>visible_high or house.rooms[unit]!="Music Hall": continue
+			if Plan.floor_of(unit)<visible_low or Plan.floor_of(unit)>visible_high or house.rooms[unit]!="Music Hall": continue
 			if house.venues.records[unit].admitted>0:
-				var stage_x := -10.1 if unit%2==0 else 10.1
-				actor(21000+unit,Actors.PERFORM,Vector3(stage_x+.36,(unit/2)*H+.52,-1.40),.17,false)
+				var stage_x: float = house.layout.center(unit)
+				actor(21000+unit,Actors.PERFORM,Vector3(stage_x+.36,Plan.floor_of(unit)*H+.52,-1.40),.17,false)
 	var n_doors := 0
 	var n_car_parts := 0
 	for i in sim.cars.size():
 		var car = sim.cars[i]
 		var express: bool = car.is_express
+		if not express and not house.layout.lift_installed: continue
 		var car_y := lerpf(car.previous_floor,car.floor_index,alpha)*H
-		var cabin_x: float = 2.48 if express else -0.91+i*1.03
+		var cabin_x: float = house.layout.express_x() if express else house.layout.lift_x()-.91+i*1.03
 		var ink := Color("#63bdaf") if express else BRASS
 		var center := Vector3(cabin_x,car_y,-2.05)
 		for part in 4:
@@ -721,7 +764,7 @@ func draw_skyline_traffic(alpha: float):
 		var travelers: int = sim.floor_people[f].size()
 		if travelers==0: continue
 		var width := clampf(2.0+log(1.0+travelers)*2.5,3.5,18.0)
-		var bar := Transform3D(Basis.from_scale(Vector3(width,1.7,.5)),Vector3(-18.5+width*.5,f*H+1.25,4.2))
+		var bar := Transform3D(Basis.from_scale(Vector3(width,1.7,.5)),Vector3(house.layout.left[f]*Plan.TILE+.5+width*.5,f*H+1.25,4.2))
 		markers.multimesh.set_instance_transform(n,bar)
 		var ink := Color("#f3b568") if travelers<30 else Color("#e07b5c")
 		markers.multimesh.set_instance_color(n,ink.srgb_to_linear() if linear_palette else ink)
@@ -730,9 +773,10 @@ func draw_skyline_traffic(alpha: float):
 	var car_count := 0
 	for i in sim.cars.size():
 		var car = sim.cars[i]
+		if not car.is_express and not house.layout.lift_installed: continue
 		var level := lerpf(car.previous_floor,car.floor_index,alpha)
 		if level<visible_low-1 or level>visible_high+1: continue
-		var x: float = 2.48 if car.is_express else -.91+i*1.03
+		var x: float = house.layout.express_x() if car.is_express else house.layout.lift_x()-.91+i*1.03
 		var cabin := Transform3D(Basis.from_scale(Vector3(2.8,2.6,.41)),Vector3(x,level*H+1.5,4.35))
 		car_mesh.multimesh.set_instance_transform(car_count,cabin)
 		var ink := Color("#80dccb") if car.is_express else LIGHT

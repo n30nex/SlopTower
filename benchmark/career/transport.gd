@@ -37,7 +37,8 @@ func edit_cost(floor_index: int) -> int:
 	return 0 if express_stops[floor_index] else STOP_COST
 
 func can_edit(house, floor_index: int) -> bool:
-	return house.phase == -1 and floor_index > 0 and floor_index < house.floors_built and house.can_afford(edit_cost(floor_index))
+	var col := floori(house.layout.express_x()/house.Plan.TILE)
+	return house.phase == -1 and (built() or house.layout.lift_installed) and floor_index > 0 and floor_index < house.floors_built and house.layout.covers(floor_index,col,col+1) and house.can_afford(edit_cost(floor_index))
 
 func edit(house, floor_index: int) -> bool:
 	if not can_edit(house, floor_index) or not house.purchase(edit_cost(floor_index)):
@@ -51,8 +52,10 @@ func refresh_planning_service(house):
 	var previous = house.sim
 	house.sim = house.make_transit([])
 	for i in mini(previous.cars.size(),house.sim.cars.size()):
-		house.sim.cars[i].floor_index = previous.cars[i].floor_index
-		house.sim.cars[i].previous_floor = previous.cars[i].floor_index
+		var top: int = express_stops.rfind(true) if house.sim.cars[i].is_express else house.layout.lift_top
+		var level := clampi(previous.cars[i].floor_index,0,top)
+		house.sim.cars[i].floor_index = level
+		house.sim.cars[i].previous_floor = level
 
 func escalator_text(upper: int) -> String:
 	if upper <= 0 or upper >= escalator_links.size():
@@ -69,6 +72,10 @@ func edit_escalator(house, upper: int) -> bool:
 	if not house.purchase(0 if escalator_links[link] else ESCALATOR_COST):
 		return false
 	escalator_links[link] = not escalator_links[link]
+	if escalator_links[link]:
+		var col := clampi(3,house.layout.left[upper],house.layout.right[upper]-1)
+		house.layout.escalator_columns[link] = house.Plan.DEFAULT_COLUMN if col == 3 else col
+	else: house.layout.escalator_columns[link] = house.Plan.DEFAULT_COLUMN
 	refresh_planning_service(house)
 	return true
 

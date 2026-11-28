@@ -152,6 +152,7 @@ func verify_skyline():
 
 func verify():
 	station = load("res://career/station.tscn").instantiate()
+	station.start_vacant = false
 	root.add_child(station)
 	await process_frame
 	if station.board == null or station.inspector_tabs == null:

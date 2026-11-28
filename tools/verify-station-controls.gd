@@ -66,6 +66,7 @@ func end_day(house):
 
 func verify():
 	station = load("res://career/station.tscn").instantiate()
+	station.start_vacant = false
 	root.add_child(station)
 	await process_frame
 	# Explicit steps give keyboard and camera checks a repeatable frame interval.

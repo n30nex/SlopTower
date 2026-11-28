@@ -3,7 +3,7 @@ extends RefCounted
 static func unit_name(house, unit: int) -> String:
 	if unit <= 0: return "Street lobby"
 	if unit >= house.rooms.size(): return "Station"
-	return "%s %02d%s" % [house.rooms[unit],unit/2+1,"A" if unit%2==0 else "B"]
+	return "%s %s" % [house.rooms[unit],house.layout.address(unit)]
 
 static func next_person(house, after_id := -1) -> int:
 	if house.phase < 0 or not house.cohort_started or house.trips.is_empty(): return -1
