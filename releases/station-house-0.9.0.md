@@ -1,6 +1,6 @@
 # Station House 0.9.0 – Fourth night
 
-Choose **Tower → New tower → Fourth night** in either district. You take over a second-floor hall after three actual evenings of Switchyard Swing. Select the hall to see its last audience, tonight’s forecast and the fee for changing the bill. You can preview all three before committing funds.
+On a vacant lot, choose **Fourth night**. From an existing tower use **Tower → New tower → Fourth night**. Both districts offer the career. You take over a second-floor hall after three actual evenings of Switchyard Swing. Select the hall to see its last audience, tonight’s forecast and the fee for changing the bill. You can preview all three before committing funds.
 
 | Production | Fee to change to this bill | Admission |
 | --- | ---: | ---: |

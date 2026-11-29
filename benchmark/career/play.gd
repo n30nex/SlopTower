@@ -44,6 +44,7 @@ var close_inspector_button: Button
 var population: Label
 var rush_scenario_button: Button
 var transit_scenario_button: Button
+var fourth_scenario_button: Button
 var basement_panel: BasementPanel
 var selected_basement := Vector2i.ZERO
 var sizing_dock := false
@@ -570,6 +571,10 @@ func open_rush_scenario():
 func open_exchange_scenario():
 	construction.close_palette()
 	site_picker.present_scenario(house.site_id,"transit_exchange")
+
+func open_fourth_scenario():
+	construction.close_palette()
+	site_picker.present_scenario(house.site_id,"fourth_night")
 
 func new_site(site_id: String):
 	var next := House.new(site_id)
@@ -1485,8 +1490,12 @@ func _process(delta: float):
 			advanced = true
 		if house.phase < 0: debt = 0
 		if advanced: refresh()
-	if house.day != operating_day and house.receipt.get("condo_closings",0)>0:
-		sound.feedback(&"keys")
+	if house.day != operating_day:
+		# Dawn's receipt replaces messages about saving or resuming yesterday.
+		note = ""
+		status_until = 0
+		status_line.text = "   "+house.summary
+		if house.receipt.get("condo_closings",0)>0: sound.feedback(&"keys")
 	draw_scene()
 	update_follow_camera()
 	sound.follow(house,board,delta,paused,skipping)

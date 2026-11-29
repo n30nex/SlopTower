@@ -10,6 +10,55 @@ func _initialize():
 			capture_directory = arg.trim_prefix("--playbill-capture=")
 	verify.call_deferred()
 
+func check_desk_edges() -> bool:
+	var safe := root.get_visible_rect().grow(-2)
+	if not check(safe.encloses(station.settings_button.get_global_rect()),"The full Settings button has inside clearance at "+str(root.size)): return false
+	var previous_right := -1.0
+	for item: Button in [station.scenario_button,station.condo_scenario_button,station.service_scenario_button,station.rush_scenario_button,station.transit_scenario_button,station.fourth_scenario_button]:
+		var rect := item.get_global_rect()
+		if not check(item.is_visible_in_tree() and safe.encloses(rect) and rect.position.x >= previous_right and item.focus_mode==Control.FOCUS_ALL,"The "+item.text+" shortcut is visible, separate and keyboard reachable at "+str(root.size)): return false
+		previous_right = rect.end.x
+	return true
+
+func career_entry() -> bool:
+	var original_size := root.size
+	if DisplayServer.get_name()=="headless":
+		for dimensions: Vector2i in [Vector2i(1028,720),Vector2i(1280,720),Vector2i(1920,1080)]:
+			root.size = dimensions
+			await process_frame
+			await process_frame
+			if not check_desk_edges(): return false
+		root.size = original_size
+		await process_frame
+		await process_frame
+	elif not check_desk_edges(): return false
+	var settings_rect: Rect2 = station.settings_button.get_global_rect()
+	click_at(Vector2(settings_rect.end.x-3,settings_rect.get_center().y))
+	await process_frame
+	if not check(station.settings.visible,"The right-hand edge of Settings opens the display and sound dialog"): return false
+	press(station.settings.get_ok_button())
+	await process_frame
+	var before = station.house
+	press(station.fourth_scenario_button)
+	await process_frame
+	var picker = station.site_picker
+	if not check(picker.visible and picker.mode_id()=="fourth_night" and picker.detail.text.contains(House.FourthNight.DESCRIPTION),"The direct shortcut opens the advertised Fourth night career in the normal new-tower chooser"): return false
+	press(picker.get_cancel_button())
+	await process_frame
+	if not check(not picker.visible and station.house==before and station.fourth_scenario_button.is_visible_in_tree(),"Keep playing returns to the same vacant lot"): return false
+	station.fourth_scenario_button.grab_focus()
+	key(KEY_ENTER)
+	await process_frame
+	if not check(picker.visible and picker.mode_id()=="fourth_night","The keyboard can launch the same career from the vacant lot"): return false
+	press(picker.get_ok_button())
+	await process_frame
+	await process_frame
+	station.board.camera_step(2.0)
+	var h = station.house
+	var unit: int = House.FourthNight.HALL
+	var status: Dictionary = h.venues.program_status(h,unit)
+	return check(h!=before and h.day==4 and station.selected==unit and station.hall_program.is_visible_in_tree() and status.prior_shows==3 and status.last_day==3 and absf(station.board.focus.y-(Plan.floor_of(unit)+.5)*station.board.H)<.01 and not station.desk.scenario_strip.visible,"The career starts on its fourth dawn, focuses the real second-floor hall and opens the played bill's history")
+
 func open_hall(unit: int) -> bool:
 	var map = station.overview
 	if not map.visible:
@@ -107,16 +156,19 @@ func show() -> bool:
 	if not await save_reload(): return false
 	h = station.house
 	if not check(h.venues.stage_cue(h,HALL)==2 and h.venues.program_status(h,HALL).admitted==status.admitted and panel.live_result.text.contains("On stage"),"Reopening the active show retains its real attendance and stage cue"): return false
+	press(station.open_button)
+	await process_frame
+	if not check(not station.paused,"Resume the reopened performance from the speed deck"): return false
 	for step in 4000:
 		if h.phase<0 or h.clock_minute>=h.Venues.ENCORE_END: break
 		h.tick()
 	station.refresh()
 	station.draw_scene()
 	if not check(h.clock_minute>=h.Venues.ENCORE_END and h.venues.stage_cue(h,HALL)<0 and not stage_data(HALL).get("active",true),"The posted closing time turns off the stage even though tickets were sold"): return false
-	for step in 4000:
+	for frame in 600:
 		if h.phase<0: break
-		h.tick()
-	station.refresh()
+		station._process(.5)
+	if not check(h.phase<0 and station.status_line.text.strip_edges()==h.summary and not station.status_line.text.contains("Press Resume"),"Finishing the reopened day clears yesterday's resume notice and redraws the settled tower"): return false
 	var settled: Dictionary = h.venues.program_status(h,HALL)
 	if not check(h.phase<0 and settled.last_title=="Lantern Revue" and settled.last_admitted>=3 and settled.last_income==settled.last_admitted*27 and panel.last_result.visible,"Dawn moves last night's settled result into this hall's history"): return false
 	if not check(panel.last_result.text.contains(settled.last_title) and panel.last_result.text.contains("%d admitted" % settled.last_admitted) and panel.last_result.text.contains(h.money(settled.last_income)),"Previous audience and income are separate from the next forecast"): return false
@@ -128,6 +180,7 @@ func show() -> bool:
 
 func play() -> bool:
 	await scene()
+	if not await career_entry(): return false
 	var h := House.new("waterfront")
 	h.rating=3
 	h.day=6
