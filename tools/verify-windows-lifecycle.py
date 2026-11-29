@@ -562,6 +562,18 @@ def run(args, output, trace):
         trace["renderer"] = driver.group(0).strip()
     else:
         errors.append("The shipped game did not report its Forward+ rendering device.")
+    retirement = re.findall(r"^.*?STATION_AUDIO_RETIRED (\{[^\r\n]+\})\s*$", raw, re.MULTILINE)
+    if retirement:
+        if len(retirement) != 1:
+            errors.append(f"Expected a single audio retirement report, found {len(retirement)}.")
+        report = json.loads(retirement[-1])
+        trace["audio_retirement"] = report
+        if report.get("remaining") != 0 or not isinstance(report.get("tracked"), int):
+            errors.append(f"The audio engine retained a game playback: {report}.")
+        if args.expect_active_audio and report.get("tracked", 0) < 1:
+            errors.append("The active-audio case closed without witnessing a playing sound.")
+    elif args.require_audio_drain or args.expect_active_audio:
+        errors.append("The real Windows close supplied no audio retirement report.")
     issues = [line for line in raw.splitlines() if any(term in line for term in (
         "SCRIPT ERROR", "SHADER ERROR", "ObjectDB instances were leaked", "resources still in use", "RID allocations of type"))]
     trace["engine_errors"] = issues
@@ -578,6 +590,8 @@ def main():
     parser.add_argument("--case", required=True, choices=CASES)
     parser.add_argument("--rendering-driver", choices=("vulkan", "d3d12"))
     parser.add_argument("--audio-driver")
+    parser.add_argument("--require-audio-drain", action="store_true", help="Verify the live mixer has released the tower’s audio playbacks.")
+    parser.add_argument("--expect-active-audio", action="store_true", help="Require the close test to witness at least one playing sound.")
     parser.add_argument("--require-reference-size", action="store_true", help="Require an actual 1280x720 client even on small desktops.")
     parser.add_argument("--startup-timeout", type=float, default=90)
     parser.add_argument("--close-timeout", type=float, default=28)

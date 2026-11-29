@@ -42,6 +42,8 @@ var _writer := Timer.new()
 var _dirty := false
 var _bus := -1
 var _voices: Array[AudioStreamPlayer2D] = []
+var _playbacks: Dictionary[int, WeakRef] = {}
+var _retiring := false
 var _day := AudioStreamPlayer.new()
 var _night := AudioStreamPlayer.new()
 var _motor := AudioStreamPlayer2D.new()
@@ -117,7 +119,7 @@ func _read_preferences() -> void:
 	if typeof(quiet) == TYPE_BOOL: muted = quiet
 
 func _apply_output() -> void:
-	if _bus < 0: return
+	if _bus < 0 or _retiring: return
 	AudioServer.set_bus_volume_db(_bus,linear_to_db(maxf(volume,0.0001)))
 	AudioServer.set_bus_mute(_bus,muted or volume <= 0.0)
 	if muted or volume <= 0.0:
@@ -158,15 +160,37 @@ func _write_preferences() -> void:
 
 func _exit_tree() -> void:
 	_write_preferences()
-	release_voices()
+	if not _retiring: release_voices()
 
-func release_voices() -> void:
-	for voice in _voices:
-		voice.stop()
-		voice.stream = null
-	for loop_player in [_day,_night,_motor,_hall_voice]:
-		loop_player.stop()
-		loop_player.stream = null
+func _forget_finished_playbacks() -> void:
+	for id: int in _playbacks.keys():
+		if _playbacks[id].get_ref()==null: _playbacks.erase(id)
+
+func _remember_playback(player) -> void:
+	var playback: AudioStreamPlayback = player.get_stream_playback()
+	_playbacks[playback.get_instance_id()] = weakref(playback)
+
+func _play_voice(player) -> void:
+	_forget_finished_playbacks()
+	player.play()
+	if player.has_stream_playback(): _remember_playback(player)
+
+func release_voices(closing := false) -> Dictionary:
+	if closing: _retiring = true
+	_forget_finished_playbacks()
+	var attached := 0
+	var players: Array = [_day,_night,_motor,_hall_voice]
+	players.append_array(_voices)
+	for player in players:
+		if not is_instance_valid(player): continue
+		if player.has_stream_playback():
+			attached += 1
+			_remember_playback(player)
+		player.stop()
+		player.stream = null
+		# A spatial cue stopped before its first physics frame still belongs to its player.
+		if closing and player is AudioStreamPlayer2D: player.queue_free()
+	return {"playbacks":_playbacks.values(),"attached":attached}
 
 func _proximity(point: Vector2) -> float:
 	var reach := clampf(_span * 0.55,7.0,25.0)
@@ -181,7 +205,7 @@ func _screen_point(point: Vector2) -> Vector2:
 	return middle + Vector2(middle.x*offset,0.0)
 
 func feedback(cue: StringName, point := Vector2.INF) -> bool:
-	if _voices.size() != FX_VOICES: return false
+	if _retiring or _voices.size() != FX_VOICES: return false
 	var now := Time.get_ticks_msec()*0.001
 	if muted or volume <= 0.0 or not CUES.has(cue) or now < float(_next_allowed.get(cue,0.0)): return false
 	var gain: float = LEVELS[cue]
@@ -194,13 +218,14 @@ func feedback(cue: StringName, point := Vector2.INF) -> bool:
 		voice.stream = CUES[cue]
 		voice.position = _screen_point(point)
 		voice.volume_db = linear_to_db(gain)
-		voice.play()
+		_play_voice(voice)
 		_next_allowed[cue] = now + float(GAPS[cue])
 		cue_played.emit(cue,point)
 		return true
 	return false
 
 func follow(house, board, delta: float, paused: bool, skipping: bool) -> void:
+	if _retiring: return
 	_focus = board.focus
 	_span = board.span
 	var audible: bool = house.phase>=0 and not paused and not skipping and not muted and volume>0.0
@@ -283,7 +308,7 @@ func _listen_for_hall(house, floor_height: float, elapsed: float, paused: bool, 
 	_hall_heard[performance] = true
 	_hall_rest = HALL_INTERVAL
 	_hall_voice.stream = HALL_SCORES[program]
-	_hall_voice.play()
+	_play_voice(_hall_voice)
 	cue_played.emit(HALL_CUES[program],source)
 
 func _listen_for_concourse(house, floor_height: float, audible: bool):
@@ -363,4 +388,4 @@ func _mix_loop(player, gain: float) -> void:
 		return
 	var db := linear_to_db(gain)
 	if absf(float(player.volume_db)-db)>0.12: player.volume_db = db
-	if not player.playing: player.play()
+	if not player.playing: _play_voice(player)

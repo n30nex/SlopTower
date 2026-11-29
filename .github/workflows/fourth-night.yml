@@ -197,7 +197,7 @@ jobs:
     name: Open, save and close the actual Windows game
     needs: playtest
     runs-on: windows-2022
-    timeout-minutes: 22
+    timeout-minutes: 28
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-godot
@@ -221,9 +221,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'The occupied fixture failed.' }
           $failed = @()
           foreach ($case in 'vacant-fullscreen','mixed-windowed','mixed-fullscreen','mixed-return-windowed','mixed-maximized-return') {
-            python ./tools/verify-windows-lifecycle.py --game-directory $game --fixture-directory $fixtures --output-directory $evidence --case $case --rendering-driver d3d12
+            python ./tools/verify-windows-lifecycle.py --game-directory $game --fixture-directory $fixtures --output-directory $evidence --case $case --rendering-driver d3d12 --require-audio-drain
             if ($LASTEXITCODE -ne 0) { $failed += $case }
           }
+          foreach ($settle in 0,0.4,1.5) {
+            python ./tools/verify-windows-lifecycle.py --game-directory $game --fixture-directory $fixtures --output-directory $evidence --case vacant-fullscreen --rendering-driver d3d12 --settle-seconds $settle --require-audio-drain --expect-active-audio
+            if ($LASTEXITCODE -ne 0) { $failed += "vacant audio $settle" }
+          }
+          python ./tools/verify-windows-lifecycle.py --game-directory $game --fixture-directory $fixtures --output-directory $evidence --case vacant-fullscreen --rendering-driver d3d12 --audio-driver Dummy --require-audio-drain
+          if ($LASTEXITCODE -ne 0) { $failed += 'vacant with silent audio driver' }
           if ($failed.Count) { throw "Native close checks failed: $($failed -join ', ')." }
       - name: Preserve the native window evidence
         if: always()
