@@ -1,9 +1,16 @@
-SlopTower | Station House 0.3.0
+SlopTower | Station House 0.4.0
 
 Extract the whole ZIP and open SlopTower.exe. Keep SlopTower.pck beside it.
 The game runs offline. You start with a vacant lot beside a commuter station.
 Tower > New tower also offers a waterfront site, furnished starter buildings,
 creative construction and a populated 220-floor example.
+
+Try The night shift
+  Choose Tower > New tower > Career - The night shift. The hotel is on floor
+  6. Guests transfer on floor 3. The evening train arrives at 17:20, twenty
+  minutes after the upper bank in lot 27 stops taking new passengers.
+  Open a day to see the lost check-ins, or change the upper bank's Service
+  hours in Transit and see how hotel income and lift expenses change.
 
 Playing your first day
   1. Drag a four-tile Lobby along the street. The Floor tool activates.
@@ -12,12 +19,23 @@ Playing your first day
   2. Choose Office and click four free tiles upstairs. Choose Cafe to fit a
      two-tile cafe beside the lobby. Drag a tenant tool to buy several units.
      The outline and estimate show exactly what the stroke will buy.
-  3. Connect the office. Click the upper floor with Stairs, or drag the Shaft
+  3. Connect the office. Click the upper floor with Stairs, or drag Street lift
      tool up from the street. The local lift opens every stop in the run.
      An Express drag opens the endpoints. Click within its shaft to add a stop.
   4. Open the day. Tenants travel to work and lunch, and pay rent. At dawn,
      inspect the accounts and expand. The site is 48 tiles wide, with permits
      from 12 to 220 storeys. Existing tower saves open with their original bays.
+
+Elevator banks
+  Drag Lift bank vertically across at least two built floors. Its lowest
+  stop can be above the street. Give it a stop shared with another bank so
+  tenants can transfer. Up to three extra banks fit alongside the street
+  lift and optional express lift. Each extra bank can operate up to three cars.
+  Click its doors or choose its lot under Transit to edit stops, buy a car
+  or choose all-day, daytime or overnight service. Set Riders to Staff only
+  to reserve a bank for housekeeping. Guests and commuters need a public
+  route. The Service map lists the operating stops and transfer floors.
+  Select a cell and choose Show floor to inspect it.
 
 Construction controls
   B                  Open or close the construction palette during planning
@@ -25,7 +43,7 @@ Construction controls
   Escape             Cancel the stroke and return to inspection
   Right click        Cancel a stroke or close the palette
   Ctrl+Z             Undo your last construction stroke before further changes
-  Room / floor       Clear a tenant or trim an exposed, unsupported edge
+  Room / floor       Clear a tenant or trim an empty edge with nothing above it
   Transport          Remove a flight or shorten a shaft from the chosen floor
 
 Camera
@@ -43,7 +61,10 @@ Clock
   1, 2, 4, 8         Choose simulation speed
   N                  Advance to the next scheduled period
 
-Between operating days, save in Slot A or Slot B. Open Folder to find
+Open Settings to adjust game volume, mute, 3D quality or camera smoothing.
+These preferences apply across towers. Use Slot A or B to save during any
+part of the day. Loading returns to the saved camera position and waits for
+Resume if the tower is open. Open Folder to find
 tower-a.json and tower-b.json. Share a JSON file with another player or
 copy it into a free slot while the game is closed. Each slot keeps its
 previous valid version as a .bak file.

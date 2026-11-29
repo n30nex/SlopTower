@@ -15,6 +15,24 @@ static func next_person(house, after_id := -1) -> int:
 	if order.is_empty(): return -1
 	return order[(order.find(after_id)+1)%order.size()]
 
+static func named_bank(sim, bank: int) -> String:
+	return sim.bank_name(bank)+" (staff only)" if sim.bank_staff_only(bank) else sim.bank_name(bank)
+
+static func lift_leg(sim, id: int) -> String:
+	var bank: int = sim.bank_for[id]
+	if bank < 0: return ""
+	var state: int = sim.state[id]
+	var previous: int = sim.transfer_from_bank[id]
+	if state == sim.WALK_IN and previous >= 0:
+		return "%s → %s · %d s crossing" % [named_bank(sim,previous),named_bank(sim,bank),sim.crossing_seconds(id)]
+	if state == sim.WALK_OUT and sim.arrival_mode[id] == sim.RIDING:
+		return "%s · exited on F%02d" % [named_bank(sim,bank),sim.destination[id]+1]
+	var approaching: bool = state==sim.WALK_IN and sim.approach_mode(id)==sim.RIDING and sim.origin[id]!=sim.destination[id]
+	if not approaching and state not in [sim.QUEUED,sim.RIDING]: return ""
+	var floor_number: int = sim.ride_to[id]+1
+	var stop := "transfer on F%02d" % floor_number if sim.ride_to[id]!=sim.destination[id] else "to F%02d" % floor_number
+	return "%s · %s" % [named_bank(sim,bank),stop]
+
 static func describe(house, person_id: int) -> String:
 	if person_id < 0: return "Select a traveler during the day to inspect their journey."
 	if house.phase < 0 or person_id >= house.current_unit.size(): return "The operating day has ended."
@@ -29,13 +47,13 @@ static func describe(house, person_id: int) -> String:
 			var where: String = ["Scheduled","Walking in","Waiting","In lift","On stairs","Walking out","Arrived","No route","On escalator"][state]
 			if state == sim.QUEUED:
 				wait += sim.now-sim.state_since[id]
-				where = "Waiting on %02d" % (sim.ride_from[id]+1)
+				where = "Waiting on F%02d" % (sim.ride_from[id]+1)
+			elif state == sim.WALK_IN and sim.transfer_from_bank[id]>=0:
+				where = "Changing lifts on F%02d" % (sim.ride_from[id]+1)
 			var route := "Queue time %d s" % wait
 			if sim.access[id] == sim.STEP_FREE_ROUTE: route += " · Step-free route"
 			if state == sim.ESCALATOR: route += " · %d s on escalator" % (sim.now-sim.state_since[id])
-			if sim.ride_to[id] != sim.destination[id]:
-				route += " · change on %02d" % (sim.ride_to[id]+1)
-			elif sim.ride_from[id] != sim.origin[id]:
-				route += " · changed on %02d" % (sim.ride_from[id]+1)
+			var lift := lift_leg(sim,id)
+			if not lift.is_empty(): route = lift+"\n"+route
 			return "%s · %s\n%s → %s\n%s" % [who,where,unit_name(house,trip[1]),unit_name(house,trip[2]),route]
 	return "%s · %s" % [who,unit_name(house,house.current_unit[person_id])]

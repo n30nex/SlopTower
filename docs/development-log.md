@@ -40,3 +40,11 @@ Station House and Harbour Market now run a full operating day. Travelers commute
 The first career test started with the ordinary three-floor tower and its starting funds. It earned five stars by expanding rooms, improving lift and stair service, choosing rents and supplying electricity. It saved enough operating income to construct floor 220, then saved, reloaded and delivered workers to a new office there. A second fixture at Harbour Market sold 30 concert tickets. Closing the venue connections cost the tower its shop and ticket sales. [Growth and save regression](../benchmark/career/check_growth.gd) · [Venue regression](../benchmark/career/check_venues.gd)
 
 The cutaway uses original furnishings, animated occupants, moving sun and moon shadows, and local room lighting. The camera supports pointer-anchored zoom, drag, room focus and floor-number navigation. Clock controls pause, change speed or advance a period while preserving the same tenant journeys and daily accounts. The Windows build and public download run financial, transport, calendar and interaction regressions. [Coverage and open work](gameplay-parity.md)
+
+## November 28, 2026 · Station House 0.3.0 and 0.4.0
+
+The vacant-lot builder introduced 48-tile floor plans, variable room widths, drag placement, quoted costs and demolition. A saved two-bay starter can expand into the same grid. [Construction release](../releases/station-house-0.3.0.md)
+
+The next build lets a high-rise split passenger traffic across independent lift banks. A transfer requires a common open stop and takes longer when the shafts are farther apart. The night shift scenario ties the timetable to hotel earnings. Its day-one comparison records actual boardings, housekeeping, evening check-ins, extra running costs and profit. [Night shift comparison](../benchmark/career/check_night_shift.gd) · [Dispatcher regression](../benchmark/career/check_banks.gd)
+
+Mid-day saves restore the running clock, people, lift queues and room turnover. The 220-floor test resumed 379 people from a 30 KB save, then matched cash and the complete next-day statement. A separate stereo test recorded the construction cue and verified its direction and the timing of actual car-stop sounds. [Mid-day save tests](../benchmark/career/check_midday.gd) · [Sound tests](../tools/verify-tower-sound.gd)

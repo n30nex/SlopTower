@@ -133,6 +133,11 @@ func lift_x() -> float:
 func express_x() -> float:
 	return lift_x()+2.48 if express_column == DEFAULT_COLUMN else world_x(express_column)
 
+func main_shaft_in(h, col: int, first_floor: int) -> bool:
+	# Both original banks run upward from the street, including closed stops.
+	if lift_installed and floori(lift_x()/TILE) == col and first_floor <= lift_top: return true
+	return h.transport.built() and floori(express_x()/TILE) == col and first_floor <= h.transport.express_stops.rfind(true)
+
 func stair_x(link: int) -> float:
 	return -16.38 if stair_columns[link] == DEFAULT_COLUMN else world_x(stair_columns[link])
 
@@ -148,6 +153,7 @@ func blank(h):
 	h.floors_built = 1
 	h.stops.fill(false)
 	h.stops[0] = true
+	h.transport.extra_banks.clear()
 	left[0] = 0
 	right[0] = 0
 	lift_installed = false
@@ -167,12 +173,12 @@ func quote(h, tool: String, start: Vector2i, end: Vector2i) -> Dictionary:
 		a = start.x if end.x >= start.x else start.x-(count-1)*w
 		b = a+count*w
 		q.merge({"left":a,"right":b,"count":count},true)
-	if tool in ["Shaft","Express","Stairs","Escalators","Remove","Remove link"]:
+	if tool in ["Shaft","Express","Lift bank","Stairs","Escalators","Remove","Remove link"]:
 		a = start.x
 		b = a+1
 		q.left = a
 		q.right = b
-	if tool in ["Shaft","Express"]:
+	if tool in ["Shaft","Express","Lift bank"]:
 		q.floor = mini(f,end.y)
 		q.top = maxi(f,end.y)
 	if h.phase >= 0: return reject(q,"Construction reopens at dawn.")
@@ -206,6 +212,7 @@ func quote(h, tool: String, start: Vector2i, end: Vector2i) -> Dictionary:
 			if q.top >= h.floors_built: return reject(q,"Build floors before extending the lift.")
 			if not lift_installed and q.floor != 0: return reject(q,"Start the first lift at street level.")
 			if not lift_installed and h.transport.built() and a == floori(express_x()/TILE): return reject(q,"The express shaft occupies this column.")
+			if h.transport.extra_blocks(a,q.floor,q.top): return reject(q,"An independent lift bank occupies part of this run.")
 			if lift_installed:
 				var shaft_col := 0 if lift_column == DEFAULT_COLUMN else lift_column
 				if a != shaft_col: return reject(q,"Extend the local shaft in lot %d." % (shaft_col-WEST+1))
@@ -217,6 +224,7 @@ func quote(h, tool: String, start: Vector2i, end: Vector2i) -> Dictionary:
 			elif q.cost == 0 and q.top <= lift_top: return reject(q,"These floors already have lift stops.")
 		"Express":
 			if q.top <= 0 or q.top >= h.floors_built: return reject(q,"Connect the express lift to a built upper floor.")
+			if h.transport.extra_blocks(a,q.floor,q.top): return reject(q,"An independent lift bank occupies part of this run.")
 			var installed: bool = h.transport.built()
 			if installed:
 				if a != floori(express_x()/TILE): return reject(q,"Extend the existing express shaft in lot %d." % (floori(express_x()/TILE)-WEST+1))
@@ -231,6 +239,23 @@ func quote(h, tool: String, start: Vector2i, end: Vector2i) -> Dictionary:
 				if not h.transport.express_stops[q.floor]: q.cost += h.transport.STOP_COST
 				if q.top != q.floor and not h.transport.express_stops[q.top]: q.cost += h.transport.STOP_COST
 				if q.cost == 0: return reject(q,"These express stops are already open.")
+		"Lift bank":
+			if q.top >= h.floors_built: return reject(q,"Build floors before placing a lift bank.")
+			if main_shaft_in(h,a,q.floor): return reject(q,"Another lift shaft occupies part of this run.")
+			var index: int = h.transport.extra_at(a)
+			var bank: Dictionary = {}
+			if index < 0:
+				if q.floor == q.top: return reject(q,"Drag vertically across at least two floors.")
+				if h.transport.extra_banks.size() >= h.transport.MAX_BANKS: return reject(q,"All three independent banks are built.")
+				q.cost = h.transport.BANK_BUILD_COST
+			else:
+				bank = h.transport.extra_banks[index]
+				if q.top < bank.bottom-1 or q.floor > bank.top+1:
+					return reject(q,"Join the existing bank at either end, or use another column.")
+			for level: int in range(q.floor,q.top+1):
+				if not covers(level,a,b): return reject(q,"The shaft needs floor space on every level.")
+				if index < 0 or not bank.stops[level]: q.cost += h.transport.STOP_COST
+			if q.cost == 0: return reject(q,"These bank stops are already open.")
 		"Stairs","Escalators":
 			if f < 1 or f >= h.floors_built or not covers(f-1,a,b) or not covers(f,a,b):
 				return reject(q,"Click the upper floor of two stacked tiles.")
@@ -246,6 +271,12 @@ func quote(h, tool: String, start: Vector2i, end: Vector2i) -> Dictionary:
 			if f >= h.floors_built: return reject(q,"Choose a built transport link.")
 			if f > 0 and h.stairs[f-1] and a == floori(stair_x(f-1)/TILE): q["link"] = "Stairs"
 			elif f > 0 and h.transport.escalator_links[f-1] and a == floori(escalator_x(f-1)/TILE): q["link"] = "Escalators"
+			elif h.transport.extra_blocks(a,f,f):
+				q["link"] = "Lift bank"
+				q["bank"] = h.transport.extra_at(a)
+				var bank: Dictionary = h.transport.extra_banks[q.bank]
+				q.floor = bank.bottom if f <= bank.bottom+1 else f
+				q.top = bank.top
 			elif h.transport.built() and a == floori(express_x()/TILE) and f <= h.transport.express_stops.rfind(true):
 				q["link"] = "Express"
 				q.top = h.transport.express_stops.rfind(true)
@@ -279,12 +310,12 @@ func quote(h, tool: String, start: Vector2i, end: Vector2i) -> Dictionary:
 	return q
 
 func reject(q: Dictionary, reason: String) -> Dictionary:
+	q.ok = false
 	q.reason = reason
 	return q
 
 func transport_on(h, f: int, col: int) -> bool:
-	if lift_installed and f <= lift_top and floori(lift_x()/TILE) == col: return true
-	if h.transport.built() and f <= h.transport.express_stops.rfind(true) and floori(express_x()/TILE) == col: return true
+	if main_shaft_in(h,col,f) or h.transport.extra_blocks(col,f,f): return true
 	for link in [f-1,f]:
 		if link < 0 or link >= h.floors_built-1: continue
 		if h.stairs[link] and floori(stair_x(link)/TILE) == col: return true
@@ -293,7 +324,8 @@ func transport_on(h, f: int, col: int) -> bool:
 
 func apply(h, tool: String, start: Vector2i, end: Vector2i) -> Dictionary:
 	var q := quote(h,tool,start,end)
-	if not q.ok or not h.purchase(q.cost): return q
+	if not q.ok: return q
+	if not h.purchase(q.cost): return reject(q,"The construction purchase could not be completed.")
 	var f: int = q.floor
 	var a: int = q.left
 	var b: int = q.right
@@ -330,6 +362,9 @@ func apply(h, tool: String, start: Vector2i, end: Vector2i) -> Dictionary:
 			h.transport.express_stops[f] = true
 			h.transport.express_stops[q.top] = true
 			h.transport.refresh_planning_service(h)
+		"Lift bank":
+			h.transport.extend_bank(a,f,q.top)
+			h.transport.refresh_planning_service(h)
 		"Stairs":
 			stair_columns[f-1] = a
 			h.stairs[f-1] = true
@@ -339,6 +374,8 @@ func apply(h, tool: String, start: Vector2i, end: Vector2i) -> Dictionary:
 			h.transport.refresh_planning_service(h)
 		"Remove link":
 			match q.link:
+				"Lift bank":
+					h.transport.trim_bank(q.bank,f)
 				"Stairs":
 					h.stairs[f-1] = false
 					stair_columns[f-1] = DEFAULT_COLUMN

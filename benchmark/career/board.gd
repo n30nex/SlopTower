@@ -1,8 +1,12 @@
 extends "res://section.gd"
 const Lighting = preload("res://career/lighting.gd")
+const SkyArt = preload("res://career/sky_art.gd")
+const InteriorArt = preload("res://career/interior_art.gd")
 const Actors = preload("res://career/actors.gd")
 const Plan = preload("res://career/floor_plan.gd")
 const DETAIL_SPAN := 105.0
+const EXPRESS_INK := Color("#63bdaf")
+const BANK_INKS := [Color("#a993d5"),Color("#85b4d5"),Color("#dd977e"),Color("#adc67e")]
 
 var house
 var architecture: Node3D
@@ -11,12 +15,17 @@ var outer_city := Node3D.new()
 var cursor := MeshInstance3D.new()
 var picked := 4
 var lighting := Lighting.new()
+var sky_art := SkyArt.new()
+var interior_art := InteriorArt.new()
 var actors := Actors.new()
+var belongings := MultiMeshInstance3D.new()
 var doors := MultiMeshInstance3D.new()
+var bank_labels := Node2D.new()
 var goal_span := 32.0
 var goal_focus := Vector2.ZERO
 var framed := false
 var actor_count := 0
+var carried_count := 0
 var watched_person := -1
 var visible_people := {}
 var person_axes := {}
@@ -53,6 +62,7 @@ func setup(model):
 	camera.current = true
 	add_child(lighting)
 	lighting.setup(camera)
+	sky_art.install(lighting)
 	build_city()
 	var moving_tread := Shader.new()
 	moving_tread.code = "shader_type spatial;
@@ -73,11 +83,18 @@ func setup(model):
 	escalator_mesh.material = escalator_finish
 	prepare_dynamic(people, actors.mesh(), 520, true)
 	people.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	prepare_dynamic(belongings,actors.carried_mesh(),people.multimesh.instance_count,true)
+	belongings.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	prepare_dynamic(car_mesh, cube, 16, false)
 	car_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	prepare_dynamic(doors,cube,house.LEVELS*8,false)
 	markers = MultiMeshInstance3D.new()
 	prepare_dynamic(markers,cube,house.LEVELS,false)
+	var bounds := AABB(Vector3(Plan.WEST*Plan.TILE-4,-5,-8),Vector3((Plan.EAST-Plan.WEST)*Plan.TILE+8,house.LEVELS*H+16,24))
+	for node: MultiMeshInstance3D in [people,belongings,doors,car_mesh,markers]: node.multimesh.custom_aabb = bounds
+	add_child(bank_labels)
+	bank_labels.draw.connect(draw_bank_labels)
+	bank_labels.hide()
 	var edge := BoxMesh.new()
 	var paint := StandardMaterial3D.new()
 	paint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -140,7 +157,7 @@ func build_city():
 	for x in range(-19,20,4):
 		box(blocks,x,-1.4,5.17,3.1,0.75,0.11,Color("#8faeaa"))
 	batch(blocks,self)
-	batch(lit_windows,self).material_override = lighting.window_light
+	batch(lit_windows,self).material_override = sky_art.glass
 	add_child(outer_city)
 	# Three increasingly distant street grids give the full-height view a horizon.
 	var horizon: Array = []
@@ -163,7 +180,7 @@ func build_city():
 				if (course+block+band)%3!=0:
 					box(glazing,x,course*7.0-5,z+6.55,width*.67,1.3,.15,body)
 	batch(horizon,outer_city)
-	batch(glazing,outer_city).material_override = lighting.window_light
+	batch(glazing,outer_city).material_override = sky_art.glass
 
 func floor_plate(parts: Array, f: int, y: float, west: float, east: float, height: float, depth: float, ink: Color):
 	var cuts: Array[float] = []
@@ -193,6 +210,7 @@ func rebuild():
 	architecture = Node3D.new()
 	add_child(architecture)
 	groups.clear()
+	var express_top: int = house.transport.express_stops.rfind(true)
 	for first in range(0,house.floors_built,GROUP):
 		var last := mini(first+GROUP,house.floors_built)
 		var shell: Array = []
@@ -215,7 +233,12 @@ func rebuild():
 					var target: Array = panes if section.z >= 0 and posmod(f+col,3)!=0 else facade
 					box(target,Plan.world_x(col),y+1.8,2.5,Plan.TILE-.45,2.47,.29,Color("#547783"))
 			if house.layout.lift_installed and f <= house.layout.lift_top:
-				box(facade,house.layout.lift_x(),y+1.7,2.3,2.55,3.21,.3,DARK)
+				far_shaft(facade,house.layout.lift_x(),y,BRASS,house.stops[f],3.3)
+			if f <= express_top:
+				far_shaft(facade,house.layout.express_x(),y,EXPRESS_INK,house.transport.express_stops[f],1.6)
+			for bank: Dictionary in house.transport.extra_banks:
+				if f >= bank.bottom and f <= bank.top:
+					far_shaft(facade,Plan.world_x(bank.column),y,lot_color(bank.column),bank.stops[f],3.5)
 			# Cap exposed ledges as well as the roof of a setback tower.
 			var next_west: float = house.layout.left[f+1]*Plan.TILE if f+1<house.floors_built else east
 			var next_east: float = house.layout.right[f+1]*Plan.TILE if f+1<house.floors_built else east
@@ -225,7 +248,7 @@ func rebuild():
 		architecture.add_child(distant)
 		batch(facade,distant)
 		if not panes.is_empty():
-			batch(panes,distant).material_override = lighting.window_light
+			batch(panes,distant).material_override = sky_art.glass
 		groups.append({"start":first,"end":last,"shell":batch(shell,architecture),"far":distant,"detail":null})
 	var crown: Array = []
 	var roof: float = house.floors_built*H
@@ -244,7 +267,16 @@ func rebuild():
 		fit_tower(true)
 	update_visible_geometry()
 	highlight(picked)
+	bank_labels.queue_redraw()
 	redraw_traffic()
+
+func lot_color(column: int) -> Color:
+	return BANK_INKS[posmod(house.transport.extra_at(column),BANK_INKS.size())]
+
+func far_shaft(facade: Array, x: float, y: float, ink: Color, stop: bool, width: float):
+	box(facade,x,y+H*.5,3.03,width,H,.22,DARK)
+	box(facade,x-width*.40,y+H*.5,3.19,.28,H,.14,ink)
+	if stop: box(facade,x,y+.53,3.22,width*.74,.28,.15,ink)
 
 func update_visible_geometry():
 	visible_low = clampi(floori((focus.y-span*.56)/H)-2,0,house.floors_built-1)
@@ -271,7 +303,7 @@ func build_detail(group: Dictionary):
 	var kit: Array = []
 	var lamps: Array = []
 	var moving_flights: Array[int] = []
-	var has_express: bool = house.transport.built()
+	var express_top: int = house.transport.express_stops.rfind(true)
 	for f: int in range(group.start,group.end):
 		var y: float = f * H
 		for section: Vector3i in house.layout.sections(house,f):
@@ -285,8 +317,10 @@ func build_detail(group: Dictionary):
 					box(lamps,x+lamp_x,y+3.26,-0.4,3.8,0.11,0.24,LIGHT)
 			var accent := Color("#758e91") if posmod(section.x,8)<4 else Color("#b68a68")
 			box(kit,x,y+0.96,-3.4,16.2,1.69,0.13,accent.darkened(0.11))
-			box(kit,x,y+2.05,-3.02,7.0,0.82,0.18,DARK)
-			title_3d("CONCOURSE" if kind == "Lobby" else ("FOR LEASE" if kind == "Empty" else kind.to_upper()),Vector3(x,y+2.06,-2.86),0.49)
+			var sign_x := room_sign_x(section,f)
+			if is_finite(sign_x):
+				box(kit,sign_x,y+2.05,-3.02,7.0,0.82,0.18,DARK)
+				title_3d("CONCOURSE" if kind == "Lobby" else ("FOR LEASE" if kind == "Empty" else kind.to_upper()),Vector3(sign_x,y+2.06,-2.86),0.49)
 			if kind!="Empty":
 				for side_panel in [-1,1]:
 					box(kit,x+side_panel*5.9,y+2.14,-3.03,3.25,1.28,0.10,Color("#679aa8"))
@@ -297,7 +331,9 @@ func build_detail(group: Dictionary):
 				rod(kit,Vector3(plant,y+0.57,1.23),Vector3(plant-.13,y+1.37,1.23),.10,Color("#686d42"))
 				rod(kit,Vector3(plant-.05,y+0.86,1.23),Vector3(plant+.27,y+1.29,1.23),.23,Color("#65916a"))
 				rod(kit,Vector3(plant-.07,y+1.03,1.20),Vector3(plant-.39,y+1.47,1.19),.26,Color("#537552"))
-			for offset in [-4.8, 0.0, 4.8]:
+			var feature_x := interior_art.feature_x(house,section,f)
+			for offset: float in [-4.8, 0.0, 4.8]:
+				if offset == feature_x: continue
 				var px: float = x + offset
 				match kind:
 					"Office":
@@ -362,7 +398,7 @@ func build_detail(group: Dictionary):
 			for edge_x in [-1.5,1.5]:
 				box(kit,edge_x,y+1.6,-2.35,0.15,3.18,0.28,BRASS)
 			box(kit,0,y+3.09,-2.21,0.88,0.19,0.2,LIGHT if house.stops[f] else DARK)
-		if has_express and f <= house.transport.express_stops.rfind(true):
+		if f <= express_top:
 			room_origin = house.layout.express_x()-2.48
 			box(kit,2.48,y+1.61,-2.7,1.57,3.15,.35,DARK)
 			for rail in [-.67,.67]:
@@ -370,6 +406,8 @@ func build_detail(group: Dictionary):
 			if house.transport.express_stops[f]:
 				title_3d("E",Vector3(2.48,y+2.95,-1.1),.33)
 		room_origin = 0
+		for bank: Dictionary in house.transport.extra_banks:
+			if f >= bank.bottom and f <= bank.top: extra_landing(kit,bank,f,y)
 		if f > 0 and house.stairs[f-1]:
 			var stair: float = house.layout.stair_x(f-1)
 			for step in 10:
@@ -402,6 +440,39 @@ func build_detail(group: Dictionary):
 		batch(lamps,detail).material_override = lighting.strip_light
 	if not moving_flights.is_empty():
 		build_escalator_treads(detail,moving_flights)
+	interior_art.mount_group(detail,house,group.start,group.end)
+
+func room_sign_x(section: Vector3i, floor_index: int) -> float:
+	var reach := maxf(0,(section.y*Plan.TILE/room_scale-7)*.5-.16)
+	for candidate: float in [0.0,reach,-reach]:
+		var world_x := room_origin+candidate*room_scale
+		var clear := true
+		for bank: Dictionary in house.transport.extra_banks:
+			if floor_index >= bank.bottom and floor_index <= bank.top and absf(world_x-Plan.world_x(bank.column)) < 3.5*room_scale+2.25:
+				clear = false
+				break
+		if clear: return candidate
+	return INF
+
+func extra_landing(kit: Array, bank: Dictionary, f: int, y: float):
+	var x := Plan.world_x(bank.column)
+	var ink := lot_color(bank.column)
+	box(kit,x,y+1.80,-2.68,3.83,H-.16,.53,DARK)
+	for side in [-1,1]:
+		box(kit,x+side*1.78,y+H*.50,-2.15,.13,H,.32,ink)
+	if bank.stops[f]:
+		box(kit,x,y+.16,-1.78,3.72,.13,1.43,STEEL)
+		box(kit,x,y+2.51,-.98,3.72,.48,.23,DARK)
+		box(kit,x,y+2.27,-.92,3.72,.06,.22,ink)
+		var caption := "BANK %02d   F%02d" % [bank.column-Plan.WEST+1,f+1]
+		if bank.get("access",0)==1: caption += "   STAFF"
+		title_3d(caption,Vector3(x,y+2.52,-.81),.34).modulate = ink.lightened(.45)
+	else:
+		rod(kit,Vector3(x-1.60,y+.20,-2.24),Vector3(x+1.60,y+3.5,-2.24),.11,STEEL)
+		rod(kit,Vector3(x+1.60,y+.20,-2.24),Vector3(x-1.60,y+3.5,-2.24),.11,STEEL)
+	if f==bank.bottom or f==bank.top:
+		var edge := y+.14 if f==bank.bottom else y+H-.21
+		box(kit,x,edge,-2.32,3.86,.21,1.12,ink)
 
 func build_escalator_treads(parent: Node3D, floors: Array[int]):
 	var steps := MultiMesh.new()
@@ -457,6 +528,7 @@ func apply_camera():
 	camera.look_at(center)
 	lighting.fit_lights(focus.y,house.floors_built,span,aspect,focus.x,house.layout)
 	update_visible_geometry()
+	bank_labels.queue_redraw()
 
 func camera_step(delta: float):
 	goal_focus.x = clampf(goal_focus.x,Plan.WEST*Plan.TILE,Plan.EAST*Plan.TILE)
@@ -492,13 +564,30 @@ func grid_cell(point: Vector2) -> Vector2i:
 	var hit := plane_point(point)
 	return Vector2i(floori(hit.x/Plan.TILE),floori(hit.y/H))
 
-func actor(id: int, action: int, pos: Vector3, yaw: float, can_pick:=true):
+func carried_item(trip: Array) -> int:
+	if span>38.0: return Actors.EMPTY_HANDS
+	var person: int = trip[0]
+	if house.crew_by_person.has(person): return Actors.CLEANING_CADDY
+	if house.rooms[trip[1]]=="Shop": return Actors.SHOPPING_BAG
+	if (trip[1]==0 or trip[2]==0) and person < house.home.size():
+		match house.rooms[house.home[person]]:
+			"Hotel": return Actors.SUITCASE
+			"Office": return Actors.FOLIO if person%3!=0 else Actors.EMPTY_HANDS
+	return Actors.EMPTY_HANDS
+
+func actor(id: int, action: int, pos: Vector3, yaw: float, can_pick:=true, carry:=Actors.EMPTY_HANDS):
 	if actor_count >= people.multimesh.instance_count: return
 	if actor_count==people.multimesh.instance_count-1 and watched_person>=0 and id!=watched_person and not visible_people.has(watched_person): return
 	var height := 0.89+(id*13%11)*0.017
 	var basis := Basis(Vector3.UP,yaw).scaled(Vector3(1,height,1))
-	people.multimesh.set_instance_transform(actor_count,Transform3D(basis,pos))
-	people.multimesh.set_instance_custom_data(actor_count,actors.pose_color(id,action,SHIRTS[id%SHIRTS.size()]))
+	var transform := Transform3D(basis,pos)
+	var pose := actors.pose_color(id,action,SHIRTS[id%SHIRTS.size()],carry)
+	people.multimesh.set_instance_transform(actor_count,transform)
+	people.multimesh.set_instance_custom_data(actor_count,pose)
+	if carry!=Actors.EMPTY_HANDS:
+		belongings.multimesh.set_instance_transform(carried_count,transform)
+		belongings.multimesh.set_instance_custom_data(carried_count,pose)
+		carried_count += 1
 	if can_pick:
 		var seated := action in [Actors.DESK,Actors.DINE,Actors.CONCERT]
 		var center := .68 if seated else .86
@@ -526,6 +615,8 @@ func person_at(point: Vector2) -> int:
 	return closest
 
 func approach_mode(id: int) -> int:
+	var planned: int = sim.approach_mode(id)
+	if planned >= 0: return planned
 	var start: int = sim.ride_from[id]
 	var finish: int = sim.destination[id]
 	var distance := absi(finish-start)
@@ -536,9 +627,38 @@ func approach_mode(id: int) -> int:
 	var near_enough: bool = distance<=2 or (distance<=4 and sim.express_bank<0 and not (house.stops[start] and house.stops[finish]))
 	return sim.STAIRS if near_enough and sim.connected_links(house.stairs,start,finish) else sim.RIDING
 
+func landing_x(bank: int) -> float:
+	var x: float = sim.bank_x(bank)
+	return x-.85+.51*(house.cars-1) if bank==0 else x
+
+func physical_car(car) -> bool:
+	return car.bank!=0 or house.layout.lift_installed
+
+func car_x(car) -> float:
+	var center: float = sim.bank_x(car.bank)
+	if car.is_express: return center
+	var extra: int = sim.extra_index(car.bank)
+	if extra < 0: return center-.91+car.slot*1.03
+	var fleet: int = house.transport.extra_banks[extra].cars
+	return center+(car.slot-(fleet-1)*.5)*1.13
+
+func bank_ink(bank: int) -> Color:
+	var extra: int = sim.extra_index(bank)
+	if extra >= 0: return lot_color(house.transport.extra_banks[extra].column)
+	return EXPRESS_INK if bank == sim.express_bank else BRASS
+
+func reserve_instances(mesh: MultiMesh, required: int):
+	if mesh.instance_count < required:
+		mesh.instance_count = required
+		mesh.visible_instance_count = 0
+
 func redraw_traffic(alpha := 1.0, motion_time := 0.0):
+	sky_art.update_clock(lighting.last_minute,lighting.night)
+	interior_art.set_motion(motion_time,lighting.last_minute)
+	if sim != house.sim: bank_labels.queue_redraw()
 	sim = house.sim
 	actor_count = 0
+	carried_count = 0
 	visible_people.clear()
 	person_axes.clear()
 	actors.material.set_shader_parameter("motion_time",motion_time)
@@ -546,9 +666,12 @@ func redraw_traffic(alpha := 1.0, motion_time := 0.0):
 	var stride := maxi(1,ceili(house.floors_built/12.0))
 	escalator_finish.set_shader_parameter("travel_time",fposmod(clock_ticks*stride*.25,1.0))
 	if not house.cohort_started: alpha = 1.0
+	reserve_instances(car_mesh.multimesh,sim.cars.size()*4)
+	bank_labels.visible = not light_detail
 	if not light_detail:
 		draw_skyline_traffic(alpha)
 		return
+	reserve_instances(doors.multimesh,2*sim.cars.size()*(visible_high-visible_low+1))
 	markers.multimesh.visible_instance_count = 0
 	var located: PackedInt32Array = house.current_unit.duplicate()
 	if house.cohort_started and house.phase >= 0:
@@ -557,7 +680,7 @@ func redraw_traffic(alpha := 1.0, motion_time := 0.0):
 			if sim.state[id] == sim.DONE: located[leg[0]] = leg[2]
 			elif sim.state[id] not in [sim.SCHEDULED,sim.UNREACHABLE]: located[leg[0]] = -1
 	for f in range(visible_low,visible_high+1):
-		var rank_no := 0
+		var queue_ranks := {}
 		for id: int in sim.floor_people[f]:
 			if actor_count == people.multimesh.instance_count or id >= house.trips.size():
 				break
@@ -565,10 +688,12 @@ func redraw_traffic(alpha := 1.0, motion_time := 0.0):
 			var state: int = sim.state[id]
 			var unit: int = trip[2] if state == sim.WALK_OUT else trip[1]
 			var room_x: float = house.layout.center(unit) + (id%7-3)*0.49
-			var express: bool = sim.express_bank>=0 and sim.bank_for[id]==sim.express_bank
-			var boarding_x: float = house.layout.express_x() if express else house.layout.lift_x()-.85
-			var changing: bool = state==sim.WALK_IN and sim.ride_from[id]!=sim.origin[id]
-			if changing: room_x = house.layout.lift_x()-.85 if express else house.layout.express_x()
+			var bank: int = sim.bank_for[id]
+			var boarding_x := landing_x(bank) if bank >= 0 else room_x
+			if sim.origin[id] == sim.destination[id]:
+				boarding_x = (house.layout.center(trip[1])+house.layout.center(trip[2]))*.5
+			var changing: bool = state==sim.WALK_IN and sim.transfer_from_bank[id]>=0
+			if changing: room_x = landing_x(sim.transfer_from_bank[id])
 			var x := 0.0
 			var z := 1.3+(id%5)*0.36
 			var landing_z := -.30
@@ -587,15 +712,18 @@ func redraw_traffic(alpha := 1.0, motion_time := 0.0):
 				sim.RIDING:
 					if state==sim.WALK_OUT: landing_z = -1.6
 			if state == sim.QUEUED:
-				x = boarding_x + (rank_no%8-3.5)*0.62
-				z = -0.3 + (rank_no/8)*0.53
-				rank_no += 1
+				var rank_no: int = queue_ranks.get(bank,0)
+				queue_ranks[bank] = rank_no+1
+				if rank_no >= 40 and trip[0] != watched_person: continue
+				x = boarding_x + (rank_no%5-2)*.55
+				z = -.30 + mini(8,rank_no/5)*.48
 			else:
 				var seconds: int = sim.exit_walk_length[id] if state == sim.WALK_OUT else sim.walk_length[id]
-				var t := clampf((sim.now-sim.state_since[id]+alpha)/(sim.transfer_walk_seconds if changing else seconds),0,1)
+				if changing: seconds = sim.crossing_seconds(id)
+				var t := clampf((sim.now-sim.state_since[id]+alpha)/maxi(1,seconds),0,1)
 				x = lerpf(room_x,boarding_x,1.0-t if state == sim.WALK_OUT else t)
 				z = lerpf(z,landing_z,1.0-t if state==sim.WALK_OUT else t)
-				if changing: z = lerpf(-1.05,.43,sin(t*PI))
+				if changing: z = lerpf(-1.60,landing_z,t)+1.6*sin(PI*t)
 			var y: float = f*H+0.16
 			var face := (1.15 if room_x < boarding_x else -1.15) * (-1.0 if state == sim.WALK_OUT else 1.0)
 			if state == sim.STAIRS:
@@ -608,7 +736,9 @@ func redraw_traffic(alpha := 1.0, motion_time := 0.0):
 				y = location*H+0.26
 				z = 2.61
 				face = 1.35 if forward == (sim.destination[id]>f) else -1.35
-			var action := Actors.IDLE if state == sim.QUEUED else (Actors.CLIMB if state == sim.STAIRS else Actors.WALK)
+			var action := Actors.QUEUE if state == sim.QUEUED else (Actors.CLIMB if state == sim.STAIRS else Actors.WALK)
+			if state==sim.QUEUED:
+				face = PI-clampf((boarding_x-x)*.58+(id%5-2)*.10,-.85,.85)
 			if state==sim.ESCALATOR:
 				var origin: int = sim.ride_from[id]
 				var dest: int = sim.destination[id]
@@ -624,7 +754,7 @@ func redraw_traffic(alpha := 1.0, motion_time := 0.0):
 				z = 1.85 if going_up else 2.76
 				face = 1.46 if left_to_right==going_up else -1.46
 				action = Actors.IDLE
-			actor(int(trip[0]),action,Vector3(x,y,z),0.0 if state == sim.QUEUED else face)
+			actor(int(trip[0]),action,Vector3(x,y,z),face,true,carried_item(trip))
 	var seated := PackedInt32Array()
 	seated.resize(house.rooms.size())
 	if house.phase < 0:
@@ -699,13 +829,14 @@ func redraw_traffic(alpha := 1.0, motion_time := 0.0):
 				actor(21000+unit,Actors.PERFORM,Vector3(stage_x+.36,Plan.floor_of(unit)*H+.52,-1.40),.17,false)
 	var n_doors := 0
 	var n_car_parts := 0
-	for i in sim.cars.size():
-		var car = sim.cars[i]
+	for car in sim.cars:
 		var express: bool = car.is_express
-		if not express and not house.layout.lift_installed: continue
+		if not physical_car(car): continue
 		var car_y := lerpf(car.previous_floor,car.floor_index,alpha)*H
-		var cabin_x: float = house.layout.express_x() if express else house.layout.lift_x()-.91+i*1.03
-		var ink := Color("#63bdaf") if express else BRASS
+		var cabin_x := car_x(car)
+		var active: bool = sim.bank_active(car.bank)
+		var ink := bank_ink(car.bank)
+		if not active: ink = ink.darkened(.52)
 		var center := Vector3(cabin_x,car_y,-2.05)
 		for part in 4:
 			var pos := center+Vector3(0,1.40,-.34)
@@ -732,54 +863,101 @@ func redraw_traffic(alpha := 1.0, motion_time := 0.0):
 			var boarded := clampf((sim.now-sim.state_since[id]+alpha)/1.3,0,1)
 			var inside := Vector3(cabin_x+(rider%2-0.5)*0.42,car_y+0.27,-1.60-(rider/2)*0.26)
 			var entrance := Vector3(cabin_x+(rider%3-1)*.39,car_y+0.19,0.87+(rider/3)*.37)
-			actor(int(house.trips[id][0]),Actors.IDLE if boarded>=1 else Actors.WALK,entrance.lerp(inside,boarded),0 if boarded>=1 else PI)
+			var trip: Array = house.trips[id]
+			actor(int(trip[0]),Actors.IDLE if boarded>=1 else Actors.WALK,entrance.lerp(inside,boarded),0 if boarded>=1 else PI,true,carried_item(trip))
 		for f in range(visible_low,visible_high+1):
-			if not (house.transport.express_stops[f] if express else house.stops[f]): continue
+			if not sim.bank_serves(car.bank,f): continue
 			var door_open := 0.0
-			if car.floor_index == f and car.previous_floor == f:
+			if active and car.floor_index == f and car.previous_floor == f:
 				var remaining: float = car.ready_at-sim.now-alpha
 				if remaining > 0:
 					door_open = clampf(minf(sim.door_seconds-remaining,remaining)*1.85,0,1)
 			for side in [-1,1]:
 				var dx: float = cabin_x + side*(0.32+door_open*0.41)
 				doors.multimesh.set_instance_transform(n_doors,Transform3D(Basis.from_scale(Vector3(.40,2.53,.12)),Vector3(dx,f*H+1.4,-1.17)))
-				var color := Color("#478f8b") if express else (Color("#526b70") if f!=car.floor_index else Color("#a49474"))
+				var color := Color("#478f8b") if express else (Color("#526b70") if f!=car.floor_index else ink.darkened(.15))
+				if not active: color = Color("#39474e")
 				doors.multimesh.set_instance_color(n_doors,color.srgb_to_linear() if linear_palette else color)
 				n_doors += 1
 	doors.multimesh.visible_instance_count = n_doors
 	people.multimesh.visible_instance_count = actor_count
+	belongings.multimesh.visible_instance_count = carried_count
 	car_mesh.multimesh.visible_instance_count = n_car_parts
 	person_ring.visible = house.phase >= 0 and visible_people.has(watched_person)
 	if person_ring.visible:
 		person_ring.position = watched_foot+Vector3.UP*.06
 
 func draw_skyline_traffic(alpha: float):
-	# A complete floor can be less than three pixels high at the tallest scale.
-	# Show live queue sizes and lift positions at that scale.
 	people.multimesh.visible_instance_count = 0
+	belongings.multimesh.visible_instance_count = 0
 	doors.multimesh.visible_instance_count = 0
 	person_ring.hide()
+	reserve_instances(markers.multimesh,2*sim.open_queues.size()*(visible_high-visible_low+1))
 	var n := 0
-	for f in range(visible_low,visible_high+1):
-		var travelers: int = sim.floor_people[f].size()
-		if travelers==0: continue
-		var width := clampf(2.0+log(1.0+travelers)*2.5,3.5,18.0)
-		var bar := Transform3D(Basis.from_scale(Vector3(width,1.7,.5)),Vector3(house.layout.left[f]*Plan.TILE+.5+width*.5,f*H+1.25,4.2))
-		markers.multimesh.set_instance_transform(n,bar)
-		var ink := Color("#f3b568") if travelers<30 else Color("#e07b5c")
-		markers.multimesh.set_instance_color(n,ink.srgb_to_linear() if linear_palette else ink)
-		n+=1
+	for bank in sim.open_queues.size():
+		for key: int in sim.open_queues[bank]:
+			var f: int = (key/2)%sim.floors
+			if f < visible_low or f > visible_high: continue
+			var queue = sim.queues[key]
+			var waiting: int = queue.ids.size()-queue.head
+			if waiting==0: continue
+			var width := clampf(1.0+log(1.0+waiting)*1.2,1.5,7.5)
+			var up := key%2==1
+			var x := landing_x(bank)+(.56+width*.5)*(1 if up else -1)
+			var pos := Vector3(x,f*H+(2.40 if up else .95),4.22)
+			markers.multimesh.set_instance_transform(n,Transform3D(Basis.from_scale(Vector3(width,.95,.35)),pos))
+			var ink := Color("#f3b568") if waiting < 30 else Color("#e07b5c")
+			markers.multimesh.set_instance_color(n,ink.srgb_to_linear() if linear_palette else ink)
+			n+=1
 	markers.multimesh.visible_instance_count = n
 	var car_count := 0
-	for i in sim.cars.size():
-		var car = sim.cars[i]
-		if not car.is_express and not house.layout.lift_installed: continue
+	for car in sim.cars:
+		if not physical_car(car): continue
 		var level := lerpf(car.previous_floor,car.floor_index,alpha)
 		if level<visible_low-1 or level>visible_high+1: continue
-		var x: float = house.layout.express_x() if car.is_express else house.layout.lift_x()-.91+i*1.03
-		var cabin := Transform3D(Basis.from_scale(Vector3(2.8,2.6,.41)),Vector3(x,level*H+1.5,4.35))
+		var cabin := Transform3D(Basis.from_scale(Vector3(1.10,2.6,.41)),Vector3(car_x(car),level*H+1.5,4.35))
 		car_mesh.multimesh.set_instance_transform(car_count,cabin)
-		var ink := Color("#80dccb") if car.is_express else LIGHT
+		var ink := bank_ink(car.bank).lightened(.40) if sim.bank_active(car.bank) else Color("#697678")
 		car_mesh.multimesh.set_instance_color(car_count,ink.srgb_to_linear() if linear_palette else ink)
 		car_count+=1
 	car_mesh.multimesh.visible_instance_count = car_count
+
+func draw_bank_labels():
+	if light_detail or not is_instance_valid(camera): return
+	var canvas := get_viewport().get_visible_rect().size
+	var rows: Array[Dictionary] = []
+	var font := ThemeDB.fallback_font
+	var widest := 0.0
+	var rightmost := 0.0
+	for car in sim.cars:
+		if car.slot != 0 or not physical_car(car): continue
+		var bottom: int = car.home_floor
+		var top: int = car.top_floor
+		if car.bank == 0: top = house.layout.lift_top
+		if top < visible_low or bottom > visible_high: continue
+		var level := mini(top,visible_high)
+		var point := camera.unproject_position(Vector3(sim.bank_x(car.bank),(level+.75)*H,3.25))
+		if point.x < 0 or point.x > canvas.x*.77: continue
+		point.y = clampf(point.y,canvas.y*.14,canvas.y*.90)
+		var floors := "F%d–%d" % [bottom+1,top+1] if bottom!=top else "F%d" % (bottom+1)
+		var caption := "%s   %s" % [sim.bank_name(car.bank),floors]
+		if sim.bank_staff_only(car.bank): caption += "   Staff only"
+		if not sim.bank_active(car.bank): caption += "   Off shift"
+		var width := font.get_string_size(caption,HORIZONTAL_ALIGNMENT_LEFT,-1,16).x+18
+		widest = maxf(widest,width)
+		var edge: float = house.layout.right[level]*Plan.TILE
+		rightmost = maxf(rightmost,camera.unproject_position(Vector3(edge,(level+.75)*H,3.25)).x)
+		rows.append({"point":point,"ink":bank_ink(car.bank),"label":caption,"width":width})
+	rows.sort_custom(func(a,b): return a.point.y < b.point.y)
+	var label_x := clampf(rightmost+20,canvas.x*.42,canvas.x*.78-widest)
+	var last_y := canvas.y*.14-26
+	for i in rows.size():
+		var row := rows[i]
+		var y := clampf(row.point.y,last_y+26,canvas.y*.90-26*(rows.size()-1-i))
+		last_y = y
+		var lead := Vector2(label_x,y)
+		bank_labels.draw_line(row.point,lead,Color(row.ink,.82),1.3,true)
+		bank_labels.draw_circle(row.point,2.4,row.ink)
+		bank_labels.draw_rect(Rect2(lead-Vector2(0,12),Vector2(row.width,24)),Color("#17272df5"))
+		bank_labels.draw_rect(Rect2(lead-Vector2(0,12),Vector2(3,24)),row.ink)
+		bank_labels.draw_string(font,lead+Vector2(10,5),row.label,HORIZONTAL_ALIGNMENT_LEFT,-1,16,Color("#f1f1e8"))

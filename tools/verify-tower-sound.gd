@@ -1,0 +1,170 @@
+extends SceneTree
+## Run with Godot --headless --path benchmark --script ../tools/verify-tower-sound.gd.
+const Sound = preload("res://career/tower_sound.gd")
+const House = preload("res://career/station_house.gd")
+
+class Cutaway:
+	extends RefCounted
+	const H := 3.8
+	var focus := Vector2(1,10)
+	var span := 22.0
+	var lighting := {"night":0.0}
+
+var failures: Array[String] = []
+var checks := 0
+var cues: Array = []
+var metrics := {}
+
+func _initialize():
+	verify.call_deferred()
+
+func expect(ok: bool, message: String):
+	checks += 1
+	if not ok: failures.append(message)
+
+func sample_assets():
+	var streams: Array = Sound.CUES.values()
+	streams.append_array([Sound.DAY,Sound.NIGHT,Sound.MOTOR])
+	var bytes := 0
+	for stream: AudioStreamWAV in streams:
+		var looped := stream in [Sound.DAY,Sound.NIGHT,Sound.MOTOR]
+		var stereo := stream == Sound.DAY or stream == Sound.NIGHT
+		var pcm := stream.data
+		bytes += pcm.size()
+		expect(stream.format == AudioStreamWAV.FORMAT_16_BITS and stream.mix_rate == 24000 and stream.stereo == stereo,
+			"Imported 24 kHz PCM channels for "+stream.resource_path)
+		expect((stream.loop_mode == AudioStreamWAV.LOOP_FORWARD) == looped and stream.get_length() >= 0.20,
+			"Playback and loop markers for "+stream.resource_path)
+		var peak := 0
+		var stride := maxi(1,pcm.size()/4000)*2
+		for i in range(0,pcm.size()-1,stride): peak = maxi(peak,absi(pcm.decode_s16(i)))
+		expect(peak > 1500 and peak < 26000,"Signal and mix headroom for "+stream.resource_path)
+		if looped:
+			var channels := 2 if stereo else 1
+			for channel in channels:
+				var seam := absi(pcm.decode_s16(channel*2)-pcm.decode_s16(pcm.size()-channels*2+channel*2))
+				expect(seam < 4500,"Continuous loop seam for "+stream.resource_path)
+	metrics["bundled_pcm_bytes"] = bytes
+
+func native_mix(sound):
+	# Capture the actual Godot stereo output after panning and user gain.
+	var capture := AudioEffectCapture.new()
+	capture.buffer_length = 0.8
+	var slot := AudioServer.get_bus_effect_count(0)
+	AudioServer.add_bus_effect(0,capture)
+	await create_timer(0.10,true,false,true).timeout
+	capture.clear_buffer()
+	expect(sound.feedback(&"build",Vector2(-11,0)),"Construction starts an audible spatial voice")
+	expect(not sound.feedback(&"build",Vector2(-11,0)),"Repeated frames do not retrigger a construction stroke")
+	expect(not sound.feedback(&"remove",Vector2(1000,1000)),"An offscreen worksite stays outside listening range")
+	await create_timer(0.40,true,false,true).timeout
+	var available := capture.get_frames_available()
+	var samples := capture.get_buffer(available) if available>0 else PackedVector2Array()
+	var energy := Vector2.ZERO
+	var peak := 0.0
+	for frame in samples:
+		energy += frame*frame
+		peak = maxf(peak,maxf(absf(frame.x),absf(frame.y)))
+	expect(not samples.is_empty() and peak > 0.008 and peak < 0.85,"The native mixer renders the construction sound with headroom")
+	expect(energy.x>energy.y*1.04,"A construction sound left of the camera is louder in the left channel")
+	metrics["captured_stereo_frames"] = samples.size()
+	metrics["peak_output"] = peak
+	metrics["left_to_right_energy"] = energy.x/maxf(0.000001,energy.y)
+	AudioServer.remove_bus_effect(0,slot)
+
+func follow_tower(sound):
+	var h := House.new("interchange")
+	h.set_mode("night_shift")
+	var view := Cutaway.new()
+	sound.cue_played.connect(func(cue,point): cues.append([cue,point]))
+	for frame in 35: sound.follow(h,view,0.125,false,false)
+	expect(sound._day.playing and not sound._night.playing and not sound._motor.playing,"Planning has daylight room tone with parked lifts")
+	view.lighting.night = 1.0
+	for frame in 35: sound.follow(h,view,0.125,false,false)
+	expect(sound._night.playing and not sound._day.playing,"Night ambience takes over after dusk")
+	view.lighting.night = 0.0
+	expect(h.start_day(),"A furnished tower opens for an actual operating day")
+	var doors := 0
+	var arrivals := 0
+	var authentic := true
+	var moving := false
+	var held_checked := false
+	for tick in 240:
+		h.tick()
+		var before := cues.size()
+		sound.follow(h,view,0.125,false,false)
+		for i in range(before,cues.size()):
+			var event: Array = cues[i]
+			if event[0] == &"doors": doors += 1
+			if event[0] == &"arrival": arrivals += 1
+			var served := false
+			for car in h.sim.cars:
+				var location := Vector2(h.sim.bank_x(car.bank),(car.floor_index+0.45)*view.H)
+				if h.sim.bank_active(car.bank) and car.ready_at > h.sim.now and location.distance_to(event[1]) < 0.01: served = true
+			authentic = authentic and served
+		if sound._motor.playing and sound._motor_target>0.02: moving = true
+		if before != cues.size() and not held_checked:
+			held_checked = true
+			var held := cues.size()
+			await create_timer(1.65,true,false,true).timeout
+			for frame in 3: sound.follow(h,view,0.125,false,false)
+			expect(cues.size()==held,"An open door sounds once while the simulation is stationary")
+		if tick%12==0: await process_frame
+	expect(doors>0 and arrivals>0 and authentic and moving,"Actual visits start the bell, doors and nearest moving motor")
+	var held := cues.size()
+	for i in 36:
+		h.tick()
+		sound.follow(h,view,0.125,i<18,i>=18)
+	expect(cues.size()==held and not sound._motor.playing,"Pausing and skipping suppress dispatch sounds and release the motor")
+	metrics["observed_door_cues"] = doors
+	metrics["observed_arrival_cues"] = arrivals
+
+func check_release(path: String):
+	var audio := Sound.new()
+	audio.preferences_path = path
+	root.add_child(audio)
+	audio.set_muted(false)
+	var view := Cutaway.new()
+	view.lighting.night = 0.5
+	var house := House.new()
+	for frame in 15: audio.follow(house,view,0.125,false,false)
+	await create_timer(0.12,true,false,true).timeout
+	var day_playback: WeakRef = weakref(audio._day.get_stream_playback())
+	var night_playback: WeakRef = weakref(audio._night.get_stream_playback())
+	expect(day_playback.get_ref()!=null and night_playback.get_ref()!=null,"Both native ambient streams are live before leaving the scene")
+	audio.free()
+	# AudioServer consumes stop commands on its mix thread after the nodes leave.
+	await create_timer(0.30,true,false,true).timeout
+	expect(day_playback.get_ref()==null and night_playback.get_ref()==null,"The mixer releases both ambient playbacks after scene teardown")
+
+func player_settings_fingerprint() -> String:
+	return FileAccess.get_sha256("user://audio.cfg") if FileAccess.file_exists("user://audio.cfg") else "absent"
+
+func verify():
+	sample_assets()
+	var fingerprint := player_settings_fingerprint()
+	var path := "user://verify-tower-sound-%d-%d.cfg" % [OS.get_process_id(),Time.get_ticks_usec()]
+	var sound := Sound.new()
+	sound.preferences_path = path
+	root.add_child(sound)
+	await native_mix(sound)
+	await follow_tower(sound)
+	sound.set_volume(0.24)
+	sound.set_volume(0.61)
+	var prefs := ConfigFile.new()
+	await create_timer(0.50,true,false,true).timeout
+	expect(prefs.load(path)==OK and is_equal_approx(float(prefs.get_value("sound","volume",0)),0.61),"Slider edits persist the final level")
+	sound.set_muted(true)
+	expect(AudioServer.is_bus_mute(AudioServer.get_bus_index(Sound.MIX_BUS)) and not sound.feedback(&"confirm"),"Mute silences the native bus and suppresses new cues")
+	sound.set_volume(0.38)
+	sound.free()
+	var resumed := Sound.new()
+	resumed.preferences_path = path
+	root.add_child(resumed)
+	expect(resumed.muted and is_equal_approx(resumed.volume,0.38),"Restart restores mute and an exit-flushed slider independently of the tower")
+	resumed.free()
+	await check_release(path)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	expect(fingerprint==player_settings_fingerprint(),"The isolated regression leaves the player's audio preferences untouched")
+	print(JSON.stringify({"passed":failures.is_empty(),"checks":checks,"metrics":metrics,"errors":failures}))
+	quit(0 if failures.is_empty() else 1)

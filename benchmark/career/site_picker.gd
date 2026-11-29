@@ -1,5 +1,7 @@
 extends ConfirmationDialog
 const Sites = preload("res://career/sites.gd")
+const NightShift = preload("res://career/night_shift.gd")
+const MODE_IDS := ["career","creative","example","plot","creative_plot","night_shift"]
 signal chosen(site_id: String)
 var options := OptionButton.new()
 var modes := OptionButton.new()
@@ -25,7 +27,7 @@ func _ready():
 	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	detail.custom_minimum_size = Vector2(480,65)
 	body.add_child(detail)
-	for label_text in ["Career  ·  Take over the existing tower","Creative  ·  Remodel the existing tower","Creative  ·  Explore a populated 220-floor tower","Career  ·  Build on a vacant lot","Creative  ·  Build on a vacant lot"]:
+	for label_text in ["Career  ·  Take over the existing tower","Creative  ·  Remodel the existing tower","Creative  ·  Explore a populated 220-floor tower","Career  ·  Build on a vacant lot","Creative  ·  Build on a vacant lot","Career  ·  The night shift"]:
 		modes.add_item(label_text)
 	modes.select(3)
 	modes.add_theme_font_size_override("font_size",18)
@@ -43,9 +45,19 @@ func update_description(index: int):
 	if mode_id() in ["plot","creative_plot"]:
 		var district := "commuter station" if index==0 else "waterfront market"
 		detail.text = "An empty site beside the %s. Set the street entrance, lay floors and connect tenants to transport." % district
+	elif mode_id() == "night_shift":
+		detail.text = NightShift.DESCRIPTION
 
 func mode_id() -> String:
-	return ["career","creative","example","plot","creative_plot"][maxi(0,modes.selected)]
+	return MODE_IDS[maxi(0,modes.selected)]
+
+func present_scenario(site_id: String, mode: String):
+	var site_index := Sites.IDS.find(site_id)
+	var mode_index := MODE_IDS.find(mode)
+	if site_index >= 0: options.select(site_index)
+	if mode_index >= 0: modes.select(mode_index)
+	update_description(options.selected)
+	present()
 
 func present(_host = null):
 	popup_centered(Vector2i(560,325))

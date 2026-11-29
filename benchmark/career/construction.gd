@@ -9,6 +9,7 @@ const HINTS := {
 	"Floor":"Drag across a storey to lay floor. Extend an edge or build on the tiles below.",
 	"Shaft":"Drag vertically from the street or the existing shaft. Each new stop opens on release.",
 	"Express":"Drag up from the street to open two express stops. Click an intermediate floor to add a stop.",
+	"Lift bank":"Drag vertically across at least two built floors in a free column. Share a stop with another lift for transfers.",
 	"Stairs":"Click the upper of two floors to connect them here.",
 	"Escalators":"Click the upper floor to install a two-way escalator here.",
 	"Remove":"Click a tenant to clear it, or trim one empty tile from a floor edge.",
@@ -50,7 +51,8 @@ func setup(station, root: Control, toolbar: Control):
 	ui.button(heading,"Done",close_palette)
 	add_group(body,"Structure",["Lobby","Floor"])
 	add_group(body,"Tenants",Plan.WIDTH.keys())
-	add_group(body,"Transport",["Shaft","Express","Stairs","Escalators"])
+	add_group(body,"Transport",["Shaft","Lift bank","Express","Stairs","Escalators"])
+	buttons["Shaft"].text = "Street lift"
 	add_group(body,"Demolition",["Remove","Remove link"])
 	buttons["Remove"].text = "Room / floor"
 	buttons["Remove link"].text = "Transport"
@@ -148,6 +150,7 @@ func finish(point: Vector2):
 	var result: Dictionary = h.layout.quote(h,tool,start,cell)
 	if not result.ok:
 		host.note = result.reason
+		host.sound.feedback(&"reject")
 		host.refresh()
 		hover(point)
 		return
@@ -157,6 +160,9 @@ func finish(point: Vector2):
 		undo_state = before
 		after_state = Saves.snapshot(h)
 		var placed := tool
+		var cue := &"remove" if placed in ["Remove","Remove link"] else &"build"
+		host.sound.feedback(cue,Vector2(Plan.world_x(start.x),(result.floor+0.5)*host.board.H))
+		if placed == "Lift bank": host.selected_bank_column = start.x
 		host.board.rebuild()
 		var f := clampi(result.floor,0,h.floors_built-1)
 		var col := clampi(start.x,h.layout.left[f],h.layout.right[f]-1)
@@ -172,11 +178,13 @@ func undo():
 	if undo_state.is_empty() or host.house.phase >= 0: return
 	if Saves.snapshot(host.house) != after_state:
 		host.note = "Another tower change followed that construction stroke."
+		host.sound.feedback(&"reject")
 	else:
 		var previous = Saves.restore(undo_state)
 		if previous == null: return
 		host.replace_house(previous,false)
 		host.note = "Construction undone."
+		host.sound.feedback(&"confirm")
 		choose("Floor" if previous.layout.street_ready(previous) else "Lobby")
 	undo_state.clear()
 	after_state.clear()
@@ -189,10 +197,12 @@ func caption(q: Dictionary) -> String:
 		return "%s · %d %s" % [q.tool,tiles,"tile" if tiles==1 else "tiles"]
 	if q.tool == "Shaft": return "Local lift · F%d–F%d" % [q.floor+1,q.top+1]
 	if q.tool == "Express": return "Express lift · F%d–F%d" % [q.floor+1,q.top+1]
+	if q.tool == "Lift bank": return "Bank at lot %d · F%d–F%d" % [q.left-Plan.WEST+1,q.floor+1,q.top+1]
 	if q.tool == "Remove": return "Demolition"
 	if q.tool == "Remove link":
 		if q.get("link")=="Shaft": return "Remove lift · F%d–F%d" % [q.floor+1,q.top+1]
 		if q.get("link")=="Express": return "Remove express · F%d–F%d" % [q.floor+1,q.top+1]
+		if q.get("link")=="Lift bank": return "Trim bank at lot %d · F%d–F%d" % [q.left-Plan.WEST+1,q.floor+1,q.top+1]
 		return str(q.get("link","Transport"))
 	return "%s × %d" % [q.tool,q.count] if q.count>1 else str(q.tool)
 

@@ -9,6 +9,9 @@ const SitePicker = preload("res://career/site_picker.gd")
 const Journey = preload("res://career/journey_details.gd")
 const Construction = preload("res://career/construction.gd")
 const Plan = preload("res://career/floor_plan.gd")
+const LiftDiagram = preload("res://career/lift_diagram.gd")
+const TowerSound = preload("res://career/tower_sound.gd")
+const PresentationSettings = preload("res://career/presentation_settings.gd")
 const SPEEDS := [1, 2, 4, 8]
 const TICKS_PER_SECOND := 8.0
 const DRAG_DISTANCE := 5.0
@@ -27,6 +30,18 @@ var calendar: Label
 var unit_name: Label
 var unit_data: Label
 var service: Label
+var bank_picker: OptionButton
+var bank_schedule: OptionButton
+var bank_schedule_row: HBoxContainer
+var bank_access: OptionButton
+var bank_access_row: HBoxContainer
+var lift_diagram: LiftDiagram
+var sound: TowerSound
+var settings: PresentationSettings
+var settings_button: Button
+var diagram_button: Button
+var bank_columns := PackedInt32Array()
+var selected_bank_column := Plan.DEFAULT_COLUMN
 var status_line: Label
 var grade: Label
 var open_button: Button
@@ -73,6 +88,8 @@ var press_position := Vector2.ZERO
 var dragged := false
 var skip_click := false
 var note := ""
+var status_until := 0
+var save_directory := "user://saves"
 var verification := false
 var photo_count := -1
 var photo_path := ""
@@ -92,6 +109,7 @@ var plan_details: VBoxContainer
 var plan_size: Label
 var estimate: Label
 var estimate_note: Label
+var scenario_button: Button
 
 func _ready():
 	if "--verify" in OS.get_cmdline_user_args():
@@ -110,6 +128,11 @@ func _ready():
 	price = OptionButton.new()
 	add_child(board)
 	board.setup(house)
+	sound = TowerSound.new()
+	add_child(sound)
+	settings = PresentationSettings.new()
+	add_child(settings)
+	settings.setup(board,sound)
 	add_child(ui)
 	var root := Control.new()
 	ui.add_child(root)
@@ -127,6 +150,9 @@ func _ready():
 	calendar = ui.label(bar,"",20)
 	ui.spacer(bar)
 	treasury = ui.label(bar,"",22,UI.MINT)
+	settings_button = ui.button(bar,"Settings",settings.present)
+	settings_button.tooltip_text = "Graphics, camera movement and sound"
+	bar.add_theme_constant_override("separation",12)
 	var camera_panel := PanelContainer.new()
 	root.add_child(camera_panel)
 	camera_panel.position = Vector2(20,86)
@@ -173,7 +199,15 @@ func _ready():
 	tabs.add_theme_stylebox_override("tab_unselected", ui.skin(Color("#23363c"),UI.LINE,5))
 	v.add_child(tabs)
 	var bay := make_tab(tabs,"Bay")
-	var transit := make_tab(tabs,"Transit")
+	var transit_tab := make_tab(tabs,"Transit")
+	var transit_scroll := ScrollContainer.new()
+	transit_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	transit_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	transit_tab.add_child(transit_scroll)
+	var transit := VBoxContainer.new()
+	transit.add_theme_constant_override("separation",7)
+	transit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	transit_scroll.add_child(transit)
 	var tower := make_tab(tabs,"Tower")
 	var accounts := make_tab(tabs,"Accounts")
 	bay_actions = VBoxContainer.new()
@@ -186,6 +220,8 @@ func _ready():
 	estimate = ui.label(plan_details,"",19,UI.MINT)
 	estimate_note = ui.label(plan_details,"",16,UI.MUTED)
 	estimate_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	scenario_button = ui.button(plan_details,"Play The night shift…",open_hotel_scenario)
+	scenario_button.tooltip_text = "Start with a working tower and a hotel that needs an evening lift"
 	bay.add_child(bay_actions)
 	bay_actions.add_theme_constant_override("separation",10)
 	bay = bay_actions
@@ -205,13 +241,42 @@ func _ready():
 	rent_row.add_child(price)
 	price.item_selected.connect(change_rent)
 	clear_button = ui.button(bay,"Clear selected bay  $150",clear_room)
+	bank_picker = OptionButton.new()
+	bank_picker.tooltip_text = "Choose an elevator bank to manage"
+	bank_picker.add_theme_font_size_override("font_size",17)
+	var bank_row = ui.row(transit,6)
+	bank_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bank_row.add_child(bank_picker)
+	bank_picker.item_selected.connect(choose_bank)
+	lift_diagram = LiftDiagram.new()
+	add_child(lift_diagram)
+	lift_diagram.floor_chosen.connect(show_bank_floor)
+	diagram_button = ui.button(bank_row,"Service map",open_lift_diagram)
+	diagram_button.tooltip_text = "See every bank, transfer and open stop. Select a floor to inspect it."
 	service = ui.label(transit,"",17,UI.MINT)
 	service.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	bank_schedule_row = ui.row(transit,7)
+	ui.label(bank_schedule_row,"Service hours",16)
+	bank_schedule = OptionButton.new()
+	bank_schedule.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bank_schedule.add_theme_font_size_override("font_size",16)
+	for hours in ["All day","Day  06:00–17:00","Night  17:00–06:00"]: bank_schedule.add_item(hours)
+	bank_schedule.tooltip_text = "Hours apply to new departures. Travelers already on their way finish their trips."
+	bank_schedule_row.add_child(bank_schedule)
+	bank_schedule.item_selected.connect(change_bank_schedule)
+	bank_access_row = ui.row(transit,7)
+	ui.label(bank_access_row,"Riders",16)
+	bank_access = OptionButton.new()
+	bank_access.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for access: String in house.transport.BANK_ACCESS: bank_access.add_item(access)
+	bank_access.tooltip_text = "Public cars take everyone. Staff-only cars carry housekeeping crews."
+	bank_access_row.add_child(bank_access)
+	bank_access.item_selected.connect(change_bank_access)
 	stop_button = ui.button(transit,"",change_stop)
+	car_button = ui.button(transit,"Add a lift car  $2,700",buy_car)
 	stairs_button = ui.button(transit,"",build_stairs)
 	escalator_button = ui.button(transit,"",edit_escalator)
 	escalator_button.tooltip_text = "Connect the selected floor to the floor below with a pair of public escalators"
-	car_button = ui.button(transit,"Add a lift car  $2,700",buy_car)
 	express_button = ui.button(transit,"Express service",edit_express)
 	traveler_button = ui.button(transit,"Inspect traveler",inspect_next_traveler)
 	traveler_button.tooltip_text = "Cycle through travelers with I or click a person in the tower"
@@ -401,14 +466,23 @@ func choose_site():
 		construction.close_palette()
 		site_picker.present(self)
 
+func open_hotel_scenario():
+	construction.close_palette()
+	site_picker.present_scenario(house.site_id,"night_shift")
+
 func new_site(site_id: String):
 	var next := House.new(site_id)
-	next.set_mode(site_picker.mode_id())
+	var mode: String = site_picker.mode_id()
+	next.set_mode(mode)
 	construction.reset()
 	selected = 4 if next.floors_built>=3 else 0
 	replace_house(next,true)
 	inspector_tabs.current_tab = 0
 	note = ""
+	if mode == "night_shift":
+		selected_bank_column = House.NightShift.BANK_COLUMN
+		inspector_tabs.current_tab = 1
+		pick(house.layout.room_at(house,House.NightShift.HOTEL_FLOOR,House.NightShift.HOTEL_COLUMN))
 	if not house.layout.street_ready(house): construction.choose("Lobby")
 	refresh()
 
@@ -416,6 +490,7 @@ func replace_house(next, reframe: bool):
 	var previous_floor := Plan.floor_of(selected)
 	var previous_col: int = house.layout.column_of(selected)
 	house = next
+	if reframe: selected_bank_column = Plan.DEFAULT_COLUMN
 	paused = false
 	skip_phase = -1
 	speed = 1
@@ -486,15 +561,9 @@ func refresh():
 	price.select(house.rent[selected])
 	clear_button.text = "Clear selected bay" if house.creative else "Clear selected bay  $150"
 	clear_button.disabled = not planning or selected == 0 or kind == "Empty" or not house.can_afford(150)
-	var local_cars: int = house.cars if house.layout.lift_installed else 0
-	service.text = "Floor %02d transport    ·    %d local lift car%s" % [level+1,local_cars,"s" if local_cars != 1 else ""]
-	stop_button.text = "Close lift stop" if house.stops[level] else ("Open lift stop" if house.creative else "Open lift stop  $250")
-	var shaft: int = floori(house.layout.lift_x()/Plan.TILE)
-	stop_button.disabled = not planning or not house.layout.lift_installed or level == 0 or not house.layout.covers(level,shaft,shaft+1) or (not house.stops[level] and not house.can_afford(250))
+	update_bank_controls(level,planning)
 	stairs_button.text = "Stairs connected below" if level > 0 and house.stairs[level-1] else ("Connect stairs below" if house.creative else "Connect stairs below  $450")
 	stairs_button.disabled = not planning or level == 0 or house.stairs[level-1] or not house.can_afford(450)
-	car_button.text = "Add a lift car" if house.creative else "Add a lift car  $2,700"
-	car_button.disabled = not planning or not house.layout.lift_installed or house.cars >= 3 or not house.can_afford(2700)
 	deck_button.text = "Build next floor" if house.creative else "Build next floor  "+money(house.next_floor_price())
 	deck_button.disabled = not planning or not has_lobby or house.floors_built >= house.floor_limit() or not house.can_afford(house.next_floor_price())
 	var quote: int = house.copy_floor_price(level)
@@ -507,7 +576,6 @@ func refresh():
 	express_button.text = transport.action_text(level)
 	if house.creative: express_button.text = express_button.text.get_slice("  $",0)
 	express_button.disabled = not planning or not transport.can_edit(house,level)
-	if transport.express_stops[level]: service.text += "   ·   "+("Interchange" if house.stops[level] else "Express only")
 	if planning: board.watched_person = -1
 	traveler_button.disabled = planning or ((not house.cohort_started or house.trips.is_empty()) and board.visible_people.is_empty())
 	traveler_details.text = Journey.describe(house,board.watched_person)
@@ -523,11 +591,10 @@ func refresh():
 	open_button.text = "Open day" if planning else ("Resume" if paused and skip_phase < 0 else "Pause")
 	open_button.disabled = not has_lobby
 	next_button.disabled = planning or skip_phase >= 0
-	save_button.disabled = not planning
-	load_button.disabled = not planning
 	speed_button.text = "%d×" % speed
 	if not planning:
 		var state_text: String = "Advancing to next period" if skip_phase >= 0 else ("Paused" if paused else house.activity())
+		if Time.get_ticks_msec() < status_until: state_text = note
 		status_line.text = "   %s    ·    %d waiting    ·    %d riding    ·    %d trips complete" % [state_text,house.sim.counts[house.sim.QUEUED],house.sim.counts[house.sim.RIDING],house.sim.counts[house.sim.DONE]]
 	else:
 		status_line.text = "   "+(house.summary if note.is_empty() else note)
@@ -535,10 +602,130 @@ func refresh():
 		construction.refresh()
 		update_plan_details(construction.panel.visible,construction.preview)
 
+func update_bank_controls(level: int, planning: bool):
+	var transport = house.transport
+	var columns := PackedInt32Array([Plan.DEFAULT_COLUMN])
+	for bank: Dictionary in transport.extra_banks: columns.append(bank.column)
+	if transport.built(): columns.append(LiftDiagram.EXPRESS)
+	if columns != bank_columns:
+		bank_columns = columns
+		bank_picker.clear()
+		bank_picker.add_item("Street lift",0)
+		for item in range(1,columns.size()):
+			if columns[item] == LiftDiagram.EXPRESS: bank_picker.add_item("Express lift",LiftDiagram.EXPRESS)
+			else: bank_picker.add_item("Lift bank · lot %d" % (columns[item]-Plan.WEST+1),item)
+	var item := bank_columns.find(selected_bank_column)
+	if item < 0:
+		item = 0
+		selected_bank_column = Plan.DEFAULT_COLUMN
+	bank_picker.select(item)
+	bank_picker.visible = columns.size()>1
+	var express := selected_bank_column == LiftDiagram.EXPRESS
+	bank_schedule_row.visible = item>0 and not express
+	bank_access_row.visible = bank_schedule_row.visible
+	car_button.visible = not express
+	express_button.visible = item == 0
+	diagram_button.disabled = not house.layout.lift_installed and columns.size()==1
+	var stop_open: bool = house.stops[level]
+	var cars: int = house.cars if house.layout.lift_installed else 0
+	var extra_info := ""
+	if item == 0:
+		stop_button.disabled = not house.can_toggle_stop(level)
+		car_button.disabled = not planning or not house.layout.lift_installed or cars >= 3 or not house.can_afford(2700)
+	elif express:
+		cars = 1
+		stop_open = transport.express_stops[level]
+		stop_button.disabled = not transport.can_edit(house,level)
+		extra_info = "\nExpress service reaches F%d." % (transport.express_stops.rfind(true)+1)
+	else:
+		var index := item-1
+		var bank: Dictionary = transport.extra_banks[index]
+		cars = bank.cars
+		stop_open = bank.stops[level]
+		bank_schedule.select(bank.schedule)
+		bank_schedule.disabled = not planning
+		bank_access.select(bank.get("access",0))
+		bank_access.disabled = not planning
+		var served := level>=int(bank.bottom) and level<=int(bank.top)
+		stop_button.disabled = not planning or not served or not (stop_open or house.can_afford(transport.STOP_COST))
+		car_button.disabled = not planning or cars >= transport.MAX_BANK_CARS or not house.can_afford(transport.BANK_CAR_COST)
+		var shift := "On shift" if transport.bank_active(index,house.clock_minute) else "Off shift"
+		extra_info = "\nF%d–F%d · %s · %s/day" % [int(bank.bottom)+1,int(bank.top)+1,shift,money(cars*transport.BANK_DAILY_COSTS[bank.schedule])]
+	var public_stops := int(house.layout.lift_installed and house.stops[level])+int(transport.express_stops[level])
+	var crew_stops := 0
+	for i in transport.extra_banks.size():
+		var other: Dictionary = transport.extra_banks[i]
+		if other.stops[level] and transport.bank_active(i,house.clock_minute):
+			if other.get("access",0)==0: public_stops += 1
+			else: crew_stops += 1
+	service.text = "F%02d  ·  %d %s" % [level+1,cars,"car" if cars==1 else "cars"]
+	if stop_open:
+		if public_stops>=2: service.text += "  ·  Transfer floor"
+		elif public_stops+crew_stops>=2: service.text += "  ·  Staff transfer"
+	service.text += extra_info
+	stop_button.text = "Close lift stop" if stop_open else ("Open lift stop" if house.creative else "Open lift stop  $250")
+	car_button.text = "Add a lift car" if house.creative else "Add a lift car  $2,700"
+
+func open_lift_diagram():
+	construction.close_palette()
+	lift_diagram.present(house,Plan.floor_of(selected),selected_bank_column)
+
+func show_bank_floor(f: int, bank_column: int):
+	selected_bank_column = bank_column
+	var x := Plan.world_x(bank_column)
+	if bank_column == Plan.DEFAULT_COLUMN: x = house.layout.lift_x()
+	elif bank_column == LiftDiagram.EXPRESS: x = house.layout.express_x()
+	var col := clampi(floori(x/Plan.TILE),house.layout.left[f],house.layout.right[f]-1)
+	var unit: int = house.layout.select_at(house,f,col)
+	if unit>=0: pick(unit)
+	inspector_tabs.current_tab = 1
+	board.goal_focus = Vector2(x,(f+.5)*board.H)
+	board.goal_span = 16.0
+
+func inspect_bank_at(point: Vector2) -> bool:
+	if house.transport.extra_banks.is_empty() or not board.light_detail: return false
+	var origin := board.camera.project_ray_origin(point)
+	var ray := board.camera.project_ray_normal(point)
+	var at := origin+ray*((-1.17-origin.z)/ray.z)
+	var f := floori(at.y/board.H)
+	if f < 0 or f >= house.floors_built: return false
+	var col := floori(at.x/Plan.TILE)
+	var index: int = house.transport.extra_at(col)
+	if index < 0: return false
+	var bank: Dictionary = house.transport.extra_banks[index]
+	if f < bank.bottom or f > bank.top or absf(at.x-Plan.world_x(col)) > .65+.52*(int(bank.cars)-1): return false
+	selected_bank_column = col
+	board.watched_person = -1
+	inspector_tabs.current_tab = 1
+	pick(house.layout.select_at(house,f,col))
+	return true
+
+func choose_bank(item: int):
+	if item >= 0 and item < bank_columns.size():
+		selected_bank_column = bank_columns[item]
+		refresh()
+
+func change_bank_schedule(period: int):
+	var index: int = house.transport.extra_at(selected_bank_column)
+	if index >= 0 and house.transport.set_bank_schedule(house,index,period):
+		note = "Lift bank at lot %d now runs %s." % [selected_bank_column-Plan.WEST+1,["all day","06:00–17:00","17:00–06:00"][period]]
+		sound.feedback(&"confirm")
+		board.rebuild()
+	refresh()
+
+func change_bank_access(access: int):
+	var index: int = house.transport.extra_at(selected_bank_column)
+	if index >= 0 and house.transport.set_bank_access(house,index,access):
+		note = "Lift bank at lot %d now carries %s." % [selected_bank_column-Plan.WEST+1,"all riders" if access==0 else "housekeeping staff"]
+		sound.feedback(&"confirm")
+		board.rebuild()
+	refresh()
+
 func update_plan_details(active: bool, q: Dictionary):
 	bay_actions.visible = not active
 	plan_details.visible = active
 	if not active: return
+	scenario_button.visible = not house.layout.street_ready(house)
 	var floors: int = house.floors_built if house.layout.street_ready(house) else 0
 	var width: int = house.layout.right[0]-house.layout.left[0]
 	plan_size.text = "Street frontage   %d / %d tiles\nHeight   %d / %d floors" % [width,Plan.EAST-Plan.WEST,floors,house.floor_limit()]
@@ -595,16 +782,17 @@ func update_accounts():
 		draw_button.disabled = not credit.can_draw(house)
 		repay_button.disabled = not credit.can_repay(house)
 
-func changed(ok: bool, message: String):
+func changed(ok: bool, message: String, cue: StringName = &"confirm"):
 	note = message if ok else "This change is unavailable for the selected bay."
+	sound.feedback(cue if ok else &"reject",Vector2(board.cursor.position.x,(Plan.floor_of(selected)+0.5)*board.H))
 	if ok: board.rebuild()
 	refresh()
 
 func build_room(kind: String):
-	changed(house.build_unit(selected,kind),kind+" opened.")
+	changed(house.build_unit(selected,kind),kind+" opened.",&"build")
 
 func clear_room():
-	changed(house.demolish(selected),"Bay cleared.")
+	changed(house.demolish(selected),"Bay cleared.",&"remove")
 
 func change_rent(index: int):
 	if house.set_rent(selected,index):
@@ -612,16 +800,24 @@ func change_rent(index: int):
 	refresh()
 
 func change_stop():
-	changed(house.toggle_stop(Plan.floor_of(selected)),"Lift service updated.")
+	if selected_bank_column == LiftDiagram.EXPRESS:
+		edit_express()
+		return
+	var level := Plan.floor_of(selected)
+	var bank: int = house.transport.extra_at(selected_bank_column)
+	var ok: bool = house.transport.toggle_bank_stop(house,bank,level) if bank>=0 else house.toggle_stop(level)
+	changed(ok,"Lift service updated on floor %d." % (level+1))
 
 func build_stairs():
-	changed(house.add_stair(Plan.floor_of(selected)),"Stairs connected to the floor below.")
+	changed(house.add_stair(Plan.floor_of(selected)),"Stairs connected to the floor below.",&"build")
 
 func edit_escalator():
 	changed(house.transport.edit_escalator(house,Plan.floor_of(selected)),"Escalator connection updated.")
 
 func buy_car():
-	changed(house.add_car(),"Lift car ready for the next rush.")
+	var bank: int = house.transport.extra_at(selected_bank_column)
+	var ok: bool = house.transport.add_bank_car(house,bank) if bank>=0 else house.add_car()
+	changed(ok,"Lift car ready for the next rush.",&"build")
 
 func edit_express():
 	changed(house.transport.edit(house,Plan.floor_of(selected)),"Express service updated.")
@@ -649,7 +845,7 @@ func buy_floor():
 		var f: int = house.floors_built-1
 		selected = house.layout.select_at(house,f,house.layout.left[f])
 		board.highlight(selected)
-		changed(true,"Floor added. Choose a room and connect its transport.")
+		changed(true,"Floor added. Choose a room and connect its transport.",&"build")
 		sync_floor_picker()
 		focus_camera()
 
@@ -657,7 +853,7 @@ func copy_floor():
 	if house.copy_floor(Plan.floor_of(selected)):
 		selected = house.layout.select_at(house,house.floors_built-1,house.layout.column_of(selected))
 		board.highlight(selected)
-		changed(true,"Floor copied with its rooms, rent settings and lift stop.")
+		changed(true,"Floor copied with its rooms, rent settings and lift stop.",&"build")
 		sync_floor_picker()
 		focus_camera()
 
@@ -758,10 +954,45 @@ func resize_camera():
 	if is_instance_valid(board): board.apply_camera()
 
 func slot_file() -> String:
-	return "user://saves/tower-%s.json" % ("a" if slot.selected == 0 else "b")
+	return save_directory.path_join("tower-%s.json" % ("a" if slot.selected == 0 else "b"))
+
+func saved_view() -> Dictionary:
+	return {"unit":selected,"bank":selected_bank_column,"person":board.watched_person,"tab":inspector_tabs.current_tab,
+		"x":board.focus.x,"y":board.focus.y,"span":board.span,"speed":speed,"motion":motion_time,"subtick":debt}
+
+func view_number(view: Dictionary, key: String, fallback: float) -> float:
+	var value = view.get(key,fallback)
+	return float(value) if (value is int or value is float) and is_finite(value) else fallback
+
+func resume_view(view: Dictionary):
+	var unit := int(view_number(view,"unit",selected))
+	if unit>=0 and unit<house.rooms.size() and Plan.floor_of(unit)<house.floors_built:
+		var f := Plan.floor_of(unit)
+		var col: int = house.layout.column_of(unit)
+		if house.layout.covers(f,col,col+1): pick(house.layout.select_at(house,f,col))
+	var bank := int(view_number(view,"bank",Plan.DEFAULT_COLUMN))
+	if house.transport.extra_at(bank)>=0 or (bank==LiftDiagram.EXPRESS and house.transport.built()): selected_bank_column = bank
+	var person := int(view_number(view,"person",-1))
+	board.watched_person = person if house.phase>=0 and person>=0 and person<house.home.size() else -1
+	var choice := int(view_number(view,"speed",1))
+	speed = choice if choice in SPEEDS else 1
+	inspector_tabs.current_tab = clampi(int(view_number(view,"tab",0)),0,inspector_tabs.get_tab_count()-1)
+	board.focus = Vector2(clampf(view_number(view,"x",board.focus.x),Plan.WEST*Plan.TILE,Plan.EAST*Plan.TILE),
+		clampf(view_number(view,"y",board.focus.y),-2,house.floors_built*board.H+6))
+	board.span = clampf(view_number(view,"span",board.span),7.5,maxf((Plan.EAST-Plan.WEST)*Plan.TILE,house.floors_built*board.H*1.42+12))
+	board.goal_focus = board.focus
+	board.goal_span = board.span
+	board.apply_camera()
+	if house.phase>=0:
+		debt = clampf(view_number(view,"subtick",0),0,.999999)
+		motion_time = clampf(view_number(view,"motion",float(house.elapsed_ticks)/TICKS_PER_SECOND),0,100000)
+	draw_scene()
 
 func save_tower():
-	note = "Saved day %d in %s." % [house.day,slot.get_item_text(slot.selected)] if Saves.write_slot(house,slot_file()) else "Could not save this tower."
+	var label := slot.get_item_text(slot.selected)
+	var minute: int = posmod(house.clock_minute,1440)
+	note = "Saved day %d at %02d:%02d in %s." % [house.day,minute/60,minute%60,label] if Saves.write_slot(house,slot_file(),saved_view()) else "Could not save this tower."
+	status_until = Time.get_ticks_msec()+4500
 	refresh()
 
 func load_tower():
@@ -771,17 +1002,24 @@ func load_tower():
 	else:
 		construction.reset()
 		replace_house(saved,true)
+		paused = house.phase>=0
+		resume_view(saved.get_meta(&"saved_view",{}))
 		if not house.layout.street_ready(house): construction.choose("Lobby")
 		note = "Loaded day %d from %s." % [house.day,slot.get_item_text(slot.selected)]
+		if paused: note += " Press Resume to continue."
+	status_until = Time.get_ticks_msec()+4500
 	refresh()
 
 func open_folder():
-	var path := ProjectSettings.globalize_path("user://saves")
+	var path := ProjectSettings.globalize_path(save_directory)
 	if DirAccess.make_dir_recursive_absolute(path) == OK: OS.shell_open(path)
 
 func _process(delta: float):
 	if verification or not is_instance_valid(board) or photo_count >= 0: return
-	var modal_open: bool = is_instance_valid(site_picker) and site_picker.visible
+	if status_until>0 and Time.get_ticks_msec()>=status_until:
+		status_until = 0
+		refresh()
+	var modal_open: bool = site_picker.visible or lift_diagram.visible or settings.visible
 	if not modal_open and not get_viewport().gui_get_focus_owner() is LineEdit:
 		var direction := Vector2(
 			int(Input.is_physical_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) - int(Input.is_physical_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)),
@@ -789,9 +1027,12 @@ func _process(delta: float):
 		if direction != Vector2.ZERO:
 			board.goal_focus += direction.normalized()*board.goal_span*minf(delta,0.1)*0.75
 	var was_moving: bool = board.focus.distance_squared_to(board.goal_focus)>.000001 or absf(board.span-board.goal_span)>.0001
-	board.camera_step(delta)
+	board.camera_step(delta if settings.smooth_camera else 2.0)
 	if was_moving and not construction.tool.is_empty(): construction.hover(construction.pointer)
-	if modal_open: return
+	if modal_open:
+		sound.follow(house,board,delta,true,false)
+		return
+	var skipping := skip_phase >= 0
 	if skip_phase >= 0:
 		advance_to_period()
 	elif house.phase >= 0 and not paused:
@@ -805,9 +1046,10 @@ func _process(delta: float):
 		if house.phase < 0: debt = 0
 		if advanced: refresh()
 	draw_scene()
+	sound.follow(house,board,delta,paused,skipping)
 
 func _input(event: InputEvent):
-	if verification or not is_instance_valid(construction) or site_picker.visible: return
+	if verification or not is_instance_valid(construction) or site_picker.visible or lift_diagram.visible or settings.visible: return
 	if construction.panel.visible and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
 		construction.close_palette()
 		get_viewport().set_input_as_handled()
@@ -836,7 +1078,7 @@ func _input(event: InputEvent):
 			var person: int = board.person_at(event.position)
 			if person >= 0:
 				inspect_traveler(person)
-			else:
+			elif not inspect_bank_at(event.position):
 				var unit: int = board.pick_unit(event.position)
 				if unit >= 0: pick(unit)
 		drag_button = MOUSE_BUTTON_NONE
@@ -852,7 +1094,7 @@ func _notification(what: int):
 		skip_click = false
 
 func _unhandled_input(event: InputEvent):
-	if verification or not is_instance_valid(board) or photo_count >= 0: return
+	if verification or not is_instance_valid(board) or photo_count >= 0 or site_picker.visible or lift_diagram.visible or settings.visible: return
 	if event is InputEventMouseButton and event.pressed:
 		match event.button_index:
 			MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:

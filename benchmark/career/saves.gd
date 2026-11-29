@@ -1,11 +1,19 @@
 extends RefCounted
 const House = preload("res://career/station_house.gd")
 const Plan = preload("res://career/floor_plan.gd")
+const MAX_REPLAY_TICKS := 1000000
 
 static func unit_state(h, unit: int) -> Array:
 	return [h.rooms[unit],h.rent[unit],h.occupancy[unit],h.satisfaction[unit],h.findings[unit]]
 
 static func snapshot(h) -> Dictionary:
+	if h.phase < 0: return planning_snapshot(h)
+	var state := {"schema":6,"dawn":h.dawn_checkpoint.duplicate(true),"elapsed_ticks":h.elapsed_ticks,
+		"phase":h.phase,"clock_minute":h.clock_minute,"night_stage":h.night_stage,"cohort_started":h.cohort_started,"transit_tick":h.sim.now}
+	state["checksum"] = replay_checksum(state)
+	return state
+
+static func planning_snapshot(h) -> Dictionary:
 	var units := []
 	for i in range(h.floors_built * 2):
 		units.append(unit_state(h,i))
@@ -21,7 +29,13 @@ static func snapshot(h) -> Dictionary:
 			elif p.width(unit) != 4: frontage.append([unit,p.width(unit)])
 	var plan := {"decks":decks,"frontage":frontage,"tenants":tenants,"entrance":p.lobby_column,
 		"lift":p.lift_installed,"shaft":p.lift_column,"express_column":p.express_column,"shaft_top":maxi(p.lift_top,h.stops.slice(0,h.floors_built).rfind(true))}
-	return {"schema":4,"floor_plan":plan,"creative":h.creative,"site_id":h.site_id,"day":h.day,"floors":h.floors_built,"cash":h.cash,"rating":h.rating,"cars":h.cars,
+	var banks := []
+	for bank: Dictionary in h.transport.extra_banks:
+		var saved := bank.duplicate()
+		saved.access = bank.get("access",0)
+		saved.stops = bank.stops.slice(0,h.floors_built)
+		banks.append(saved)
+	return {"schema":5,"floor_plan":plan,"extra_banks":banks,"creative":h.creative,"site_id":h.site_id,"day":h.day,"floors":h.floors_built,"cash":h.cash,"rating":h.rating,"cars":h.cars,
 		"stops":h.stops.slice(0,h.floors_built),"stairs":h.stairs.slice(0,h.floors_built),"units":units,"ledger":h.receipt.duplicate(),
 		"express_stops":h.transport.express_stops.slice(0,h.floors_built),"venues":h.venues.snapshot(),"debt":h.credit.principal,
 		"escalator_links":h.transport.escalator_links.slice(0,h.floors_built),
@@ -99,8 +113,66 @@ static func read_plan(h, data) -> bool:
 		return floors == 1 and p.left[0] == p.right[0] and not p.lift_installed
 	return true
 
+static func read_banks(h, values) -> bool:
+	if not values is Array or values.size() > h.transport.MAX_BANKS: return false
+	var floors: int = h.floors_built
+	var restored: Array[Dictionary] = []
+	var columns := {}
+	for row in values:
+		if not row is Dictionary or not integer(row.get("column"),Plan.WEST,Plan.EAST-1): return false
+		if not integer(row.get("bottom"),0,floors-2) or not integer(row.get("top"),int(row.bottom)+1,floors-1): return false
+		if not integer(row.get("cars"),1,h.transport.MAX_BANK_CARS) or not integer(row.get("schedule"),0,h.transport.BANK_SCHEDULES.size()-1): return false
+		if not integer(row.get("access",0),0,h.transport.BANK_ACCESS.size()-1): return false
+		if not row.get("stops") is Array or row.stops.size()!=floors: return false
+		var col := int(row.column)
+		var bottom := int(row.bottom)
+		var top := int(row.top)
+		if columns.has(col) or h.layout.main_shaft_in(h,col,bottom): return false
+		var stops: Array[bool] = []
+		stops.resize(House.LEVELS)
+		for f in floors:
+			if not row.stops[f] is bool: return false
+			if f >= bottom and f <= top:
+				if not h.layout.covers(f,col,col+1): return false
+			elif row.stops[f]: return false
+			stops[f] = row.stops[f]
+		columns[col] = true
+		restored.append({"column":col,"bottom":bottom,"top":top,"stops":stops,"cars":int(row.cars),"schedule":int(row.schedule),"access":int(row.get("access",0))})
+	h.transport.extra_banks = restored
+	return true
+
 static func restore(data):
-	if not data is Dictionary or not integer(data.get("schema"),1,4): return null
+	if not data is Dictionary or not integer(data.get("schema"),1,6): return null
+	if int(data.schema)==6: return restore_operating(data)
+	return restore_plan(data)
+
+static func replay_checksum(data: Dictionary) -> String:
+	# JSON parsing normalizes numbers in both in-memory and disk snapshots.
+	var plan_text := JSON.stringify(JSON.parse_string(JSON.stringify(data.dawn)))
+	var position := "%d/%d/%d/%d/%d/%d" % [int(data.elapsed_ticks),int(data.phase),int(data.clock_minute),
+		int(data.night_stage),int(data.cohort_started),int(data.transit_tick)]
+	return (plan_text+"\n"+position).sha256_text()
+
+static func restore_operating(data: Dictionary):
+	if not data.get("dawn") is Dictionary or not integer(data.dawn.get("schema"),5,5): return null
+	if not integer(data.get("elapsed_ticks"),0,MAX_REPLAY_TICKS) or not integer(data.get("phase"),0,4): return null
+	var ticks := int(data.elapsed_ticks)
+	var minute := mini(House.NEXT_DAWN,House.DAWN+2*ticks)
+	if not integer(data.get("clock_minute"),minute,minute) or not integer(data.get("night_stage"),0,2): return null
+	var maximum_substeps := ceili(House.LEVELS/12.0)*ticks
+	if not data.get("cohort_started") is bool or not integer(data.get("transit_tick"),0,maximum_substeps): return null
+	if not data.get("checksum") is String or data.checksum.length()!=64 or replay_checksum(data)!=data.checksum: return null
+	var h = restore_plan(data.dawn)
+	if h==null or not h.start_day(): return null
+	for tick in ticks:
+		if h.phase<0 or h.phase>int(data.phase): return null
+		h.tick()
+	if h.phase!=int(data.phase) or h.clock_minute!=minute or h.night_stage!=int(data.night_stage): return null
+	if h.cohort_started!=data.cohort_started or h.sim.now!=int(data.transit_tick): return null
+	return h
+
+static func restore_plan(data):
+	if not data is Dictionary or not integer(data.get("schema"),1,5): return null
 	var site = data.get("site_id","interchange")
 	if not site is String or site not in House.Sites.IDS: return null
 	for rule in [["day",1,10000000],["floors",1,House.LEVELS],["cash",-2000000000,2000000000],["cars",1,3],["rating",1,5 if data.schema >= 3 else 2]]:
@@ -122,7 +194,7 @@ static func restore(data):
 	for i in data.units.size():
 		if not read_unit(h,i,data.units[i]): return null
 		var kind: String = h.rooms[i]
-		if i == 0 and kind != "Lobby" and not (data.schema == 4 and kind == "Empty"): return null
+		if i == 0 and kind != "Lobby" and not (data.schema >= 4 and kind == "Empty"): return null
 		if i > 0 and kind == "Lobby" or i >= int(data.floors)*2 and kind != "Empty": return null
 	if not data.get("ledger") is Dictionary: return null
 	if not data.ledger.is_empty():
@@ -138,7 +210,7 @@ static func restore(data):
 		if h.receipt.visitor_sales + h.receipt.retail_sales + h.receipt.ticket_sales > h.receipt.sales: return null
 		if h.receipt.retail_sales > h.receipt.shop_visits*House.Venues.PRICE.Shop or h.receipt.ticket_sales > h.receipt.show_attendance*House.Venues.PRICE["Music Hall"]: return null
 	h.floors_built = int(data.floors)
-	if data.schema == 4:
+	if data.schema >= 4:
 		if not read_plan(h,data.get("floor_plan")): return null
 	else: h.layout.lift_top = h.floors_built-1
 	if not h.venues.restore(data.get("venues",[]),h): return null
@@ -161,7 +233,7 @@ static func restore(data):
 	var escalators = data.get("escalator_links",[])
 	if not escalators is Array or (not escalators.is_empty() and escalators.size() != stored): return null
 	if not h.transport.restore_escalators(escalators,h.floors_built): return null
-	if data.schema == 4:
+	if data.schema >= 4:
 		for f in h.floors_built:
 			var p: Plan = h.layout
 			if f > 0 and h.stops[f] and (not p.lift_installed or f > p.lift_top): return null
@@ -177,6 +249,9 @@ static func restore(data):
 					if is_nan(x): continue
 					var col := floori(x/Plan.TILE)
 					if not p.covers(f+1,col,col+1): return null
+	if data.schema >= 5:
+		if not read_banks(h,data.get("extra_banks")): return null
+	elif data.has("extra_banks") and data.extra_banks != []: return null
 	if int(data.schema) >= 2:
 		var service = data.get("housekeeping")
 		if not service is Dictionary or not integer(service.get("crew"),0,House.HotelService.MAX_CREW): return null
@@ -196,16 +271,19 @@ static func read_one(path: String):
 	if file == null or file.get_length() > 8388608: return null
 	var parser := JSON.new()
 	if parser.parse(file.get_as_text()) != OK: return null
-	return restore(parser.data)
+	var h = restore(parser.data)
+	if h!=null and parser.data.get("view") is Dictionary: h.set_meta(&"saved_view",parser.data.view)
+	return h
 
-static func write_slot(h, path: String) -> bool:
-	if h.phase != -1: return false
+static func write_slot(h, path: String, view: Dictionary = {}) -> bool:
 	var absolute := ProjectSettings.globalize_path(path)
 	if DirAccess.make_dir_recursive_absolute(absolute.get_base_dir()) != OK: return false
 	var temp := absolute + ".%d-%d.tmp" % [OS.get_process_id(),Time.get_ticks_usec()]
 	var file := FileAccess.open(temp,FileAccess.WRITE)
 	if file == null: return false
-	file.store_string(JSON.stringify(snapshot(h),"\t"))
+	var data := snapshot(h)
+	if not view.is_empty(): data["view"] = view.duplicate()
+	file.store_string(JSON.stringify(data,"\t"))
 	file.close()
 	var success := read_one(temp) != null
 	if success and read_one(absolute) != null:

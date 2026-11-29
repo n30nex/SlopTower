@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['releases/station-house-0.3.0.md']
+    paths: ['releases/station-house-0.4.0.md']
 permissions:
   contents: write
 jobs:
@@ -22,10 +22,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $tag = 'station-house-v0.3.0'
-          $name = 'SlopTower-StationHouse-0.3.0-Windows-x64.zip'
+          $tag = 'station-house-v0.4.0'
+          $name = 'SlopTower-StationHouse-0.4.0-Windows-x64.zip'
           $zipPath = (Resolve-Path (Join-Path dist $name)).Path
-          $reference = 'releases/station-house-0.3.0-payload.json'
+          $reference = 'releases/station-house-0.4.0-payload.json'
           $expectedFiles = (Get-Content $reference -Raw | ConvertFrom-Json).files
           function Confirm-Game($folder) {
             foreach ($item in $expectedFiles.PSObject.Properties) {
@@ -41,7 +41,7 @@ jobs:
           Confirm-Game (Join-Path dist ([IO.Path]::GetFileNameWithoutExtension($name)))
           gh release view $tag --repo $env:GITHUB_REPOSITORY --json tagName
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag $zipPath "$zipPath.sha256" --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title 'Station House 0.3.0 — build from a vacant lot' --notes-file releases/station-house-0.3.0.md
+            gh release create $tag $zipPath "$zipPath.sha256" --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title 'Station House 0.4.0 — The night shift' --notes-file releases/station-house-0.4.0.md
             if ($LASTEXITCODE -ne 0) { throw 'Release publication failed.' }
           }
           $download = Join-Path $env:RUNNER_TEMP 'public-station-house'
@@ -56,11 +56,11 @@ jobs:
           $lines = & (Join-Path $install 'SlopTower.exe') --headless -- --verify | Out-String
           $result = $lines -split "`n" | Where-Object { $_.StartsWith('{"errors"') } | Select-Object -Last 1
           if ($LASTEXITCODE -ne 0 -or -not $result -or -not ($result | ConvertFrom-Json).passed) { throw 'Downloaded career preview failed its regression.' }
-          foreach ($fixture in 'verify-station-controls.gd','verify-station-management.gd','verify-construction-input.gd') {
+          foreach ($fixture in 'verify-station-controls.gd','verify-station-management.gd','verify-construction-input.gd','verify-bank-controls.gd','verify-presentation-controls.gd','verify-tower-sound.gd') {
             $inputScript = (Resolve-Path (Join-Path tools $fixture)).Path
             $controls = & $env:TRANSIT_EDITOR --headless --main-pack (Join-Path $install 'SlopTower.pck') --script $inputScript 2>&1 | Out-String
             Write-Host $controls
             $result = $controls -split "`n" | Where-Object { $_ -match '^\{.*"passed"' } | Select-Object -Last 1
             if ($LASTEXITCODE -ne 0 -or $controls -match 'SCRIPT ERROR|SHADER ERROR' -or -not $result -or -not ($result | ConvertFrom-Json).passed) { throw "Downloaded game failed $fixture." }
           }
-          Write-Host 'Public Windows download, checksum, travel, finance, camera, time controls and save replay verified.'
+          Write-Host 'Public Windows download, checksum, construction, transit, finance, sound, settings and save replay verified.'

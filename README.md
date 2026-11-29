@@ -2,9 +2,9 @@
 
 SlopTower is an original, free Windows tower-management game. Build an architectural cutaway above a commuter station or a waterfront market. Follow a tenant through the morning lift queue, the office, lunch and the trip home. Tomorrow's rent, sales, hotel bookings and construction budget depend on what happened inside the building today.
 
-**Station House 0.3.0** opens on a vacant lot with a draggable construction grid. The Windows build script creates `dist/SlopTower-StationHouse-0.3.0-Windows-x64.zip`. [Published Windows releases](https://github.com/n30nex/SlopTower/releases)
+**Station House 0.4.0** adds upper-floor elevator banks, staff lifts, furnished rooms, sound and mid-day saves. The Windows build script produces `dist/SlopTower-StationHouse-0.4.0-Windows-x64.zip`. [Release notes](releases/station-house-0.4.0.md) · [Public Windows downloads](https://github.com/n30nex/SlopTower/releases)
 
-Extract the entire ZIP and open **SlopTower.exe**. The game plays offline. **Tower → New tower** lets you choose a site, start a creative tower or explore a populated 220-floor example.
+Extract the entire ZIP and open **SlopTower.exe**. The game plays offline. To try the new transport tools immediately, choose **Tower → New tower → Career · The night shift**. The hotel is on floor 6, its guests arrive at 17:20, and its upper lift finishes at 17:00. Open the **Transit** tab to see which bank serves the hotel and change its hours.
 
 ![A day inside Station House, captured from the Windows game](docs/benchmarks/station-house-0.2.0/station-house-1080p.jpg)
 
@@ -12,7 +12,7 @@ Extract the entire ZIP and open **SlopTower.exe**. The game plays offline. **Tow
 
 1. Drag a four-tile lobby along the street. Drag **Floor** from the entrance to extend the ground floor, then lay a supported row one storey up. The plot has 48 horizontal tiles. Each floor can end at a different point.
 2. Choose **Office** and click four free tiles upstairs. Put a two-tile café beside the lobby. Drag a tenant tool along a floor to place several rooms in one purchase. The outline shows the exact frontage and price before you release.
-3. Click the upper floor with **Stairs**, or drag **Shaft** from the street up to open a local lift. An **Express** drag opens stops at its ends. You choose the columns for both shafts.
+3. Click the upper floor with **Stairs**, or drag **Street lift** up from the entrance. To serve an upper zone, drag **Lift bank** in another column, starting on a floor already served by the lower lift. Passengers change cars on a shared stop. **Service map** shows stops and transfer floors.
 4. Open the day and follow a tenant to work and lunch. At the next dawn, inspect rents, sales and waits, then expand, adjust transport or undo a construction stroke. Career permits reach 220 floors. Creative mode gives you the same tools with unlimited construction money.
 
 | Action | Control |
@@ -24,6 +24,8 @@ Extract the entire ZIP and open **SlopTower.exe**. The game plays offline. **Tow
 | Open, pause or resume | Space |
 | Choose clock speed or advance a period | 1, 2, 4, 8 or N |
 | Fullscreen | F11 |
+| Save a running tower | Choose a slot and Save. Loading restores the camera, passengers and clock, then waits for Resume. |
+| Display and audio | Settings controls 3D detail, camera smoothing, volume and mute. |
 
 ## Development and performance
 

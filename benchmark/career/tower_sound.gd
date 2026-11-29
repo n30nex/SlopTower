@@ -1,0 +1,235 @@
+extends Node
+## The cutaway is orthographic. Place native stereo voices against its focus plane.
+signal cue_played(cue: StringName, world_position: Vector2)
+
+const MIX_BUS := &"Station House"
+const CUES := {
+	&"build": preload("res://career/audio/fit-out.wav"),
+	&"remove": preload("res://career/audio/strip-out.wav"),
+	&"reject": preload("res://career/audio/blocked.wav"),
+	&"confirm": preload("res://career/audio/switch.wav"),
+	&"arrival": preload("res://career/audio/lift-arrival.wav"),
+	&"doors": preload("res://career/audio/lift-doors.wav"),
+}
+const LEVELS := {&"build":0.84, &"remove":0.8, &"reject":0.75, &"confirm":0.77, &"arrival":0.62, &"doors":0.39}
+const GAPS := {&"build":0.14, &"remove":0.14, &"reject":0.32, &"confirm":0.16, &"arrival":1.55, &"doors":0.56}
+const MOTOR = preload("res://career/audio/lift-motor.wav")
+const DAY = preload("res://career/audio/atrium-day.wav")
+const NIGHT = preload("res://career/audio/atrium-night.wav")
+const FX_VOICES := 6
+const UI_VOICES := 2
+const MIX_INTERVAL := 0.045
+
+var preferences_path := "user://audio.cfg"
+var volume := 0.72
+var muted := false
+
+var _writer := Timer.new()
+var _dirty := false
+var _bus := -1
+var _voices: Array[AudioStreamPlayer2D] = []
+var _day := AudioStreamPlayer.new()
+var _night := AudioStreamPlayer.new()
+var _motor := AudioStreamPlayer2D.new()
+var _focus := Vector2.ZERO
+var _span := 26.0
+var _mix_time := 0.0
+var _next_allowed := {}
+var _last_sim := 0
+var _last_tick := -1
+var _door_times := PackedInt32Array()
+var _motor_position := Vector2.ZERO
+var _motor_target := 0.0
+var _motor_gain := 0.0
+var _day_gain := 0.0
+var _night_gain := 0.0
+
+func _ready() -> void:
+	_bus = AudioServer.get_bus_index(MIX_BUS)
+	if _bus < 0:
+		_bus = AudioServer.bus_count
+		AudioServer.add_bus()
+		AudioServer.set_bus_name(_bus,MIX_BUS)
+	_writer.one_shot = true
+	_writer.wait_time = 0.35
+	add_child(_writer)
+	_writer.timeout.connect(_write_preferences)
+	_read_preferences()
+	_apply_output()
+	for index in FX_VOICES:
+		var voice := AudioStreamPlayer2D.new()
+		_setup_spatial(voice)
+		_voices.append(voice)
+	_setup_spatial(_motor)
+	_motor.stream = MOTOR
+	for bed: AudioStreamPlayer in [_day,_night]:
+		bed.bus = MIX_BUS
+		bed.volume_db = -80.0
+		add_child(bed)
+	_day.stream = DAY
+	_night.stream = NIGHT
+
+func _setup_spatial(player: AudioStreamPlayer2D) -> void:
+	player.bus = MIX_BUS
+	# Camera-relative world distance already controls level. The 2D voice adds pan.
+	player.max_distance = 100000.0
+	player.panning_strength = 1.0
+	player.volume_db = -80.0
+	add_child(player)
+
+func _read_preferences() -> void:
+	if not FileAccess.file_exists(preferences_path): return
+	var prefs := ConfigFile.new()
+	if prefs.load(preferences_path) != OK: return
+	var saved = prefs.get_value("sound","volume",volume)
+	if typeof(saved) in [TYPE_FLOAT,TYPE_INT] and is_finite(float(saved)):
+		volume = clampf(float(saved),0.0,1.0)
+	var quiet = prefs.get_value("sound","muted",muted)
+	if typeof(quiet) == TYPE_BOOL: muted = quiet
+
+func _apply_output() -> void:
+	if _bus < 0: return
+	AudioServer.set_bus_volume_db(_bus,linear_to_db(maxf(volume,0.0001)))
+	AudioServer.set_bus_mute(_bus,muted or volume <= 0.0)
+	if muted or volume <= 0.0:
+		for voice in _voices: voice.stop()
+		_motor.stop()
+		_day.stop()
+		_night.stop()
+		_last_sim = 0
+		_motor_target = 0.0
+		_motor_gain = 0.0
+		_day_gain = 0.0
+		_night_gain = 0.0
+
+func set_volume(value: float) -> void:
+	if not is_finite(value): return
+	var next := clampf(value,0.0,1.0)
+	if is_equal_approx(volume,next): return
+	volume = next
+	_apply_output()
+	_dirty = true
+	if _writer.is_inside_tree(): _writer.start()
+
+func set_muted(value: bool) -> void:
+	if muted == value: return
+	muted = value
+	_apply_output()
+	_dirty = true
+	_write_preferences()
+
+func _write_preferences() -> void:
+	if not _dirty: return
+	var prefs := ConfigFile.new()
+	prefs.set_value("sound","volume",volume)
+	prefs.set_value("sound","muted",muted)
+	if prefs.save(preferences_path) == OK: _dirty = false
+	else: push_warning("Could not save sound settings to %s." % preferences_path)
+
+func _exit_tree() -> void:
+	_write_preferences()
+	for voice in _voices:
+		voice.stop()
+		voice.stream = null
+	for loop_player in [_day,_night,_motor]:
+		loop_player.stop()
+		loop_player.stream = null
+
+func _proximity(point: Vector2) -> float:
+	var reach := clampf(_span * 0.55,7.0,25.0)
+	var relative := (point-_focus) / Vector2(reach*1.35,reach)
+	var zoom := 1.0 / (1.0 + maxf(0.0,_span-17.0)*0.034)
+	return (1.0 - smoothstep(0.18,2.15,relative.length())) * zoom
+
+func _screen_point(point: Vector2) -> Vector2:
+	var middle := get_viewport().get_visible_rect().size * 0.5
+	if not point.is_finite(): return middle
+	var offset := clampf((point.x-_focus.x)/maxf(5.0,_span*0.65),-0.92,0.92)
+	return middle + Vector2(middle.x*offset,0.0)
+
+func feedback(cue: StringName, point := Vector2.INF) -> bool:
+	if _voices.size() != FX_VOICES: return false
+	var now := Time.get_ticks_msec()*0.001
+	if muted or volume <= 0.0 or not CUES.has(cue) or now < float(_next_allowed.get(cue,0.0)): return false
+	var gain: float = LEVELS[cue]
+	if point.is_finite(): gain *= _proximity(point)
+	if gain < 0.025: return false
+	var lift := cue == &"arrival" or cue == &"doors"
+	for index in range(UI_VOICES if lift else 0,FX_VOICES if lift else UI_VOICES):
+		var voice := _voices[index]
+		if voice.playing: continue
+		voice.stream = CUES[cue]
+		voice.position = _screen_point(point)
+		voice.volume_db = linear_to_db(gain)
+		voice.play()
+		_next_allowed[cue] = now + float(GAPS[cue])
+		cue_played.emit(cue,point)
+		return true
+	return false
+
+func follow(house, board, delta: float, paused: bool, skipping: bool) -> void:
+	_focus = board.focus
+	_span = board.span
+	if muted or volume <= 0.0: return
+	if house.phase >= 0 and house.cohort_started and not paused and not skipping:
+		_sample_cars(house.sim,board.H)
+	else:
+		_last_sim = 0
+		_motor_target = 0.0
+	_mix_time += delta
+	if _mix_time < MIX_INTERVAL: return
+	var dt := minf(_mix_time,0.25)
+	_mix_time = 0.0
+	var darkness := clampf(float(board.lighting.night),0.0,1.0)
+	var room_level := 0.26 if house.floors_built > 0 else 0.14
+	if paused: room_level *= 0.6
+	room_level /= 1.0 + maxf(0.0,_span-36.0)*0.004
+	var blend := 1.0 - exp(-dt*2.4)
+	_day_gain = lerpf(_day_gain,room_level*sqrt(1.0-darkness),blend)
+	_night_gain = lerpf(_night_gain,room_level*0.82*sqrt(darkness),blend)
+	_motor_gain = lerpf(_motor_gain,_motor_target,1.0-exp(-dt*9.0))
+	if _motor_gain >= 0.002: _motor.position = _screen_point(_motor_position)
+	_mix_loop(_day,_day_gain)
+	_mix_loop(_night,_night_gain)
+	_mix_loop(_motor,_motor_gain)
+
+func _sample_cars(sim, floor_height: float) -> void:
+	var instance: int = sim.get_instance_id()
+	if _last_sim != instance or _door_times.size() != sim.cars.size():
+		_last_sim = instance
+		_last_tick = sim.now
+		_motor_target = 0.0
+		_door_times.resize(sim.cars.size())
+		for index in sim.cars.size(): _door_times[index] = sim.cars[index].ready_at
+		return
+	if _last_tick == sim.now: return
+	_last_tick = sim.now
+	_motor_target = 0.0
+	var closest_door := Vector2.INF
+	var closest_level := 0.0
+	for index in sim.cars.size():
+		var car = sim.cars[index]
+		# An arrival changes the service deadline. A parked open door emits once.
+		var arrived: bool = car.ready_at > _door_times[index] and car.ready_at > sim.now
+		_door_times[index] = car.ready_at
+		var moving: bool = car.floor_index != car.previous_floor
+		if not (arrived or moving) or not sim.bank_active(car.bank): continue
+		var point := Vector2(sim.bank_x(car.bank),(float(car.floor_index)+0.45)*floor_height)
+		var level := _proximity(point)
+		if arrived and level > closest_level:
+			closest_door = point
+			closest_level = level
+		if moving and level*0.34 > _motor_target:
+			_motor_position = point
+			_motor_target = level*0.34
+	if closest_level > 0.06:
+		feedback(&"arrival",closest_door)
+		feedback(&"doors",closest_door)
+
+func _mix_loop(player, gain: float) -> void:
+	if gain < 0.002:
+		if player.playing: player.stop()
+		return
+	var db := linear_to_db(gain)
+	if absf(float(player.volume_db)-db)>0.12: player.volume_db = db
+	if not player.playing: player.play()

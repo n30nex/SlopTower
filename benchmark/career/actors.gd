@@ -1,16 +1,37 @@
 extends RefCounted
-enum {IDLE, WALK, CLIMB, DESK, DINE, SLEEP, CLEAN, BROWSE, CONCERT, PERFORM}
+enum {IDLE, WALK, CLIMB, DESK, DINE, SLEEP, CLEAN, BROWSE, CONCERT, PERFORM, QUEUE}
+enum {EMPTY_HANDS, FOLIO, SUITCASE, SHOPPING_BAG, CLEANING_CADDY}
 var material := ShaderMaterial.new()
 var linear := false
 
-func mesh() -> ArrayMesh:
-	linear = RenderingServer.get_current_rendering_method() != "gl_compatibility"
+func make_parts(pieces: Array) -> ArrayMesh:
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var box := BoxMesh.new().get_mesh_arrays()
 	var vertices: PackedVector3Array = box[Mesh.ARRAY_VERTEX]
 	var normals: PackedVector3Array = box[Mesh.ARRAY_NORMAL]
 	var indices: PackedInt32Array = box[Mesh.ARRAY_INDEX]
+	for p: Array in pieces:
+		for i in indices:
+			surface.set_normal(normals[i])
+			surface.set_uv(Vector2(p[0],0))
+			surface.add_vertex(vertices[i]*p[2]+p[1])
+	var result := surface.commit()
+	result.surface_set_material(0,material)
+	return result
+
+func carried_mesh() -> ArrayMesh:
+	# The top handle is the origin so each object follows the passenger's hand.
+	return make_parts([
+		[12,Vector3(0,-.28,0),Vector3(.19,.36,.44)],
+		[13,Vector3(0,-.018,0),Vector3(.061,.041,.21)],
+		[13,Vector3(0,-.070,-.085),Vector3(.044,.10,.04)],
+		[13,Vector3(0,-.070,.085),Vector3(.044,.10,.04)],
+		[14,Vector3(.097,-.19,0),Vector3(.022,.035,.44)],
+		[14,Vector3(.097,-.335,.117),Vector3(.022,.15,.040)]])
+
+func mesh() -> ArrayMesh:
+	linear = RenderingServer.get_current_rendering_method() != "gl_compatibility"
 	# UV marks rigid parts. Local pivots in the shader also rotate their normals.
 	var pieces := [
 		[0,Vector3(0,0.98,0),Vector3(.43,.61,.25)],
@@ -31,24 +52,28 @@ func mesh() -> ArrayMesh:
 		[11,Vector3(-.071,1.505,.143),Vector3(.036,.030,.019)],
 		[11,Vector3(.071,1.505,.143),Vector3(.036,.030,.019)],
 		[1,Vector3(0,1.44,.150),Vector3(.057,.056,.046)]]
-	for p: Array in pieces:
-		for i in indices:
-			surface.set_normal(normals[i])
-			surface.set_uv(Vector2(p[0],0))
-			surface.add_vertex(vertices[i]*p[2]+p[1])
 	var shader := Shader.new()
 	shader.code = "shader_type spatial;
 		uniform float motion_time;
 		varying vec3 garment;
 		mat3 pitch(float a) { float c=cos(a),s=sin(a); return mat3(vec3(1,0,0),vec3(0,c,s),vec3(0,-s,c)); }
 		void vertex(){
-			int part=int(round(UV.x)); float data=INSTANCE_CUSTOM.a*16.0;
-			int action=int(floor(data+0.0001)); float seed=fract(data)*6.28318;
+			int part=int(round(UV.x));
+			int packed=int(round(INSTANCE_CUSTOM.a*2048.0));
+			int action=(packed/24)%16, carry=packed/384;
+			float seed=float(packed%24)*.261799;
 			float t=motion_time+seed; float swing=sin(t*6.5);
 			bool moving=action==1 || action==2; bool sitting=action==3 || action==4 || action==8;
+			bool waiting=action==10; bool prop=part>=12;
+			float glance=waiting ? smoothstep(.57,.94,sin(t*1.05+seed)) : 0.0;
 			float side=(part==3 || part==5 || part==7 || part==9) ? -1.0:1.0;
 			float a=0.0; vec3 pivot=vec3(0);
-			bool arm=part==3 || part==4 || part==9 || part==10;
+			if(prop){
+				vec3 size=carry==2 ? vec3(1.54,1.42,1.05) : (carry==3 ? vec3(1.19,1.11,.70) : (carry==4 ? vec3(1.45,.72,1.04) : vec3(1.0)));
+				VERTEX=vec3(.33,.72,.04)+VERTEX*size;
+				NORMAL=normalize(NORMAL/size);
+			}
+			bool arm=part==3 || part==4 || part==9 || part==10 || prop;
 			if(arm){
 				pivot=vec3(side*.25,1.24,0);
 				a=moving ? -side*swing*.57 : (sitting ? -.66+sin(t*5.1+side)*.075 : .065*sin(t*1.9+side));
@@ -57,7 +82,9 @@ func mesh() -> ArrayMesh:
 				if(action==7 && side>0.0){a=-.55-.35*sin(t*2.0);}
 				if(action==8){a=-.65+.24*sin(t*4.6);}
 				if(action==9){a=side<0.0 ? -.95 : -.38-.22*sin(t*3.1);}
-				if(part>=9){
+				if(waiting && side<0.0){a=-.14-.73*glance;}
+				if(carry>0 && side>0.0){a=moving ? .04-swing*.19 : .035;}
+				if(part==9 || part==10 || prop){
 					vec3 elbow=vec3(side*.263,.955,0.0);
 					float angle=moving ? -.21-max(0.0,-side*swing)*.42 : (sitting ? -.83+.12*sin(t*5.9+side) : -.12);
 					if(action==4 && side>0.0){angle-=.65+.53*sin(t*2.1);}
@@ -65,6 +92,8 @@ func mesh() -> ArrayMesh:
 					if(action==7 && side>0.0){angle=-.48-.35*sin(t*2.0);}
 					if(action==8){angle=-.85+.18*sin(t*4.6+side);}
 					if(action==9){angle=side<0.0 ? -1.6 : -.61-.32*sin(t*3.1);}
+					if(waiting && side<0.0){angle=-.13-1.0*glance;}
+					if(carry>0 && side>0.0){angle=-.11;}
 					mat3 flex=pitch(angle); VERTEX=elbow+flex*(VERTEX-elbow); NORMAL=flex*NORMAL;
 				}
 			}
@@ -79,6 +108,14 @@ func mesh() -> ArrayMesh:
 			}
 			mat3 bend=pitch(a); VERTEX=pivot+bend*(VERTEX-pivot); NORMAL=bend*NORMAL;
 			if(part==1 || part==2 || part==11){VERTEX.x+=.022*sin(t*1.5);}
+			if(waiting){
+				VERTEX.x+=.043*sin(t*.84)*smoothstep(.06,.92,VERTEX.y);
+				if(part==1 || part==2 || part==11){
+					float h=.24*sin(t*.9+side); float c=cos(h),s=sin(h);
+					mat3 look=mat3(vec3(c,0,-s),vec3(0,1,0),vec3(s,0,c))*pitch(.40*glance-.12);
+					vec3 neck=vec3(0,1.28,0); VERTEX=neck+look*(VERTEX-neck); NORMAL=look*NORMAL;
+				}
+			}
 			if(action==8 && (arm || part<3 || part==11)){VERTEX.x+=.065*sin(t*2.3)*(VERTEX.y-.6);}
 			if(action==9){VERTEX.x+=.10*sin(t*3.1)*VERTEX.y; VERTEX.y+=.035*abs(sin(t*3.1));}
 			if(action==6 && (arm || part<3 || part==11)){
@@ -93,16 +130,18 @@ func mesh() -> ArrayMesh:
 			vec3 wear=vec3(.12,.19,.26);
 			if(part==1 || part==9 || part==10){wear=mix(vec3(.58,.39,.30),vec3(.89,.70,.52),fract(seed*2.2));}
 			if(part==2 || part==11){wear=vec3(.16,.12,.11);}
+			if(part==12){wear=carry==2 ? vec3(.24,.46,.53) : (carry==3 ? vec3(.88,.67,.41) : (carry==4 ? vec3(.45,.65,.53) : vec3(.54,.30,.20)));}
+			if(part==13){wear=vec3(.22,.22,.21);}
+			if(part==14){wear=carry==4 ? vec3(.93,.83,.58) : (carry==3 ? vec3(.56,.37,.22) : vec3(.76,.68,.46));}
 			garment=part==0 || part==3 || part==4 ? INSTANCE_CUSTOM.rgb : (OUTPUT_IS_SRGB ? wear : pow(wear,vec3(2.2)));
 		}
 		void fragment(){ALBEDO=garment;ROUGHNESS=.91;}"
 	material.shader = shader
-	var result := surface.commit()
-	result.surface_set_material(0,material)
-	return result
+	return make_parts(pieces)
 
-func pose_color(id: int, action: int, coat: Color) -> Color:
+func pose_color(id: int, action: int, coat: Color, carry := EMPTY_HANDS) -> Color:
 	if linear:
 		coat = coat.srgb_to_linear()
-	coat.a = (action+float((id*37)%97)/99.0)/16.0
+	# Integers below 2048 survive half-float instance buffers in Compatibility.
+	coat.a = float((carry*16+action)*24+posmod(id*37,24))/2048.0
 	return coat

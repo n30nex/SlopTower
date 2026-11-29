@@ -8,6 +8,7 @@ const Venues = preload("res://career/venues.gd")
 const Credit = preload("res://career/credit.gd")
 const Utilities = preload("res://career/utilities.gd")
 const Plan = preload("res://career/floor_plan.gd")
+const NightShift = preload("res://career/night_shift.gd")
 const LEVELS := Growth.MAX_LEVELS
 const PHASES := ["Morning arrivals", "Lunch at the café", "Back to work", "Evening departures", "Overnight"]
 const DEPARTURES := [420, 705, 795, 1040]
@@ -64,6 +65,8 @@ var visitor_misses := 0
 var visitor_sales := 0
 var visitor_purchases := PackedInt32Array()
 var day_cafes: Array[int] = []
+var dawn_checkpoint := {}
+var elapsed_ticks := 0
 
 func _init(site := "interchange"):
 	site_id = site if site in Sites.IDS else "interchange"
@@ -98,6 +101,7 @@ func make_transit(itinerary: Array):
 		"district_height": LEVELS, "cars_per_district": cars, "car_capacity": Growth.LOCAL_SEATS[grade],
 		"floors_per_second": 1, "door_seconds": 3, "served_stops": stops, "stairs_above": stairs}
 	transport.configure(settings)
+	transport.configure_extra(settings,self)
 	if transport.built():
 		settings.express_capacity = Growth.EXPRESS_SEATS[grade]
 		settings.transfer_walk_seconds = ceili(absf(layout.express_x()-layout.lift_x())/1.5)
@@ -112,6 +116,8 @@ func set_mode(mode: String):
 	elif mode == "example":
 		Growth.example(self)
 		layout.lift_top = floors_built-1
+	elif mode == "night_shift":
+		NightShift.setup(self)
 	else: sim = make_transit([])
 
 func units_in_use() -> Array:
@@ -197,6 +203,9 @@ func add_floor() -> bool:
 func copy_floor_price(f: int) -> int:
 	if f <= 0 or f >= floors_built or floors_built >= floor_limit(): return -1
 	if not layout.covers(floors_built-1,layout.left[f],layout.right[f]): return -1
+	if stops[f]:
+		var col := floori(layout.lift_x()/Plan.TILE)
+		if not layout.covers(f,col,col+1) or transport.extra_blocks(col,layout.lift_top+1,floors_built): return -1
 	var cost := layout.deck_cost(layout.left[f],layout.right[f],true) + (250 if stops[f] else 0)
 	for unit: int in layout.units_on(f):
 		var kind := rooms[unit]
@@ -220,14 +229,20 @@ func copy_floor(f: int) -> bool:
 		var dest := layout.anchor(new_floor,layout.column_of(source))
 		install_unit(dest,kind,layout.width(source))
 		rent[dest] = rent[source]
+	if stops[new_floor]: transport.refresh_planning_service(self)
 	return true
 
-func toggle_stop(f: int) -> bool:
+func can_toggle_stop(f: int) -> bool:
+	if phase >= 0 or f <= 0 or f >= floors_built or not layout.lift_installed: return false
 	var col := floori(layout.lift_x()/Plan.TILE)
-	if f <= 0 or f >= floors_built or not layout.lift_installed or not layout.covers(f,col,col+1) or not purchase(0 if stops[f] else 250):
-		return false
+	if f > layout.lift_top and transport.extra_blocks(col,layout.lift_top+1,f): return false
+	return layout.covers(f,col,col+1) and (stops[f] or can_afford(Transport.STOP_COST))
+
+func toggle_stop(f: int) -> bool:
+	if not can_toggle_stop(f) or not purchase(0 if stops[f] else Transport.STOP_COST): return false
 	stops[f] = not stops[f]
 	if stops[f]: layout.lift_top = maxi(f,layout.lift_top)
+	transport.refresh_planning_service(self)
 	return true
 
 func add_stair(f: int) -> bool:
@@ -241,6 +256,7 @@ func add_car() -> bool:
 	if not layout.lift_installed or cars >= 3 or not purchase(2700):
 		return false
 	cars += 1
+	transport.refresh_planning_service(self)
 	return true
 
 func set_rent(unit: int, band: int) -> bool:
@@ -286,6 +302,9 @@ func mobility_for(person: int) -> int:
 func start_day() -> bool:
 	if phase != -1 or not layout.street_ready(self):
 		return false
+	# Loading at runtime avoids a circular preload with the save reader.
+	dawn_checkpoint = load("res://career/saves.gd").planning_snapshot(self)
+	elapsed_ticks = 0
 	visits.resize(rooms.size())
 	visits.fill(0)
 	visitor_purchases.resize(rooms.size())
@@ -400,13 +419,11 @@ func begin_phase():
 		trips.append([person, source, target])
 		var entrance_walk := extra_walk(source)
 		var exit_walk := extra_walk(target)
-		itinerary.append([Plan.floor_of(source), Plan.floor_of(target), person, mobility_for(person), entrance_walk, exit_walk])
+		itinerary.append([Plan.floor_of(source), Plan.floor_of(target), person, mobility_for(person), entrance_walk, exit_walk,
+			layout.center(source), layout.center(target), crew_by_person.has(person)])
 	var old = sim
 	sim = make_transit(itinerary)
-	if old != null:
-		for i in mini(old.cars.size(), sim.cars.size()):
-			sim.cars[i].floor_index = old.cars[i].floor_index
-			sim.cars[i].previous_floor = old.cars[i].floor_index
+	sim.inherit_car_positions(old)
 
 func extra_walk(unit: int) -> int:
 	var distance := absf(layout.center(unit)-layout.lift_x())
@@ -415,6 +432,7 @@ func extra_walk(unit: int) -> int:
 func tick():
 	if phase < 0:
 		return
+	elapsed_ticks += 1
 	clock_minute = mini(NEXT_DAWN, clock_minute + 2)
 	operations.clean(self)
 	if phase == 4 and (not venues.has_show or night_stage == 2):
@@ -577,3 +595,5 @@ func settle():
 	day += 1
 	phase = -1
 	clock_minute = DAWN
+	dawn_checkpoint = {}
+	elapsed_ticks = 0
