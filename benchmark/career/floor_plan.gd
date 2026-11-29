@@ -213,6 +213,9 @@ func extend_deck(h, f: int, a: int, b: int):
 		left[f] = mini(left[f],a)
 		right[f] = maxi(right[f],b)
 
+static func live_tool(tool: String) -> bool:
+	return tool in ["Floor","Stairs","Shaft"] or WIDTH.has(tool)
+
 func quote(h, tool: String, start: Vector2i, end: Vector2i) -> Dictionary:
 	if tool in Basement.TOOLS: return h.substructure.quote(h,tool,start,end)
 	var f := start.y
@@ -239,7 +242,12 @@ func quote(h, tool: String, start: Vector2i, end: Vector2i) -> Dictionary:
 	if tool in ["Shaft","Express","Lift bank"]:
 		q.floor = mini(f,end.y)
 		q.top = maxi(f,end.y)
-	if h.phase >= 0: return reject(q,"Construction reopens at dawn.")
+	if h.phase >= 0:
+		if not live_tool(tool): return reject(q,"Schedule this work at dawn.")
+		if tool=="Shaft" and (start!=end or not lift_installed or f<=0 or f>lift_top or h.stops[f]):
+			return reject(q,"Select a closed landing on the existing local shaft. Other lift work reopens at dawn.")
+		if tool=="Stairs" and (start!=end or f>=h.service_floor_count):
+			return reject(q,"Choose a stair landing on two floors that were open this morning.")
 	if a < WEST or b > EAST: return reject(q,"Outside the site boundary.")
 	if q.floor < 0: return reject(q,"Build at street level or above.")
 	if q.top >= h.floor_limit(): return reject(q,"Your permit covers %d floors." % h.floor_limit())
@@ -394,7 +402,7 @@ func apply(h, tool: String, start: Vector2i, end: Vector2i) -> Dictionary:
 	if tool in Basement.TOOLS: return h.substructure.apply(h,tool,start,end)
 	var q := quote(h,tool,start,end)
 	if not q.ok: return q
-	if not h.purchase(q.cost): return reject(q,"The construction purchase could not be completed.")
+	if not h.purchase(q.cost,true): return reject(q,"The construction purchase could not be completed.")
 	var f: int = q.floor
 	var a: int = q.left
 	var b: int = q.right
@@ -420,7 +428,7 @@ func apply(h, tool: String, start: Vector2i, end: Vector2i) -> Dictionary:
 			if q.get("stop_action") == "close": h.stops[f] = false
 			else:
 				for level in range(f,q.top+1): h.stops[level] = true
-			h.transport.refresh_planning_service(h)
+			if h.phase<0: h.transport.refresh_planning_service(h)
 		"Express":
 			if not h.transport.built(): express_column = a
 			h.transport.express_stops[0] = true
@@ -471,4 +479,9 @@ func apply(h, tool: String, start: Vector2i, end: Vector2i) -> Dictionary:
 			if q.deck_tiles > 0: extend_deck(h,f,a,b)
 			for col in range(a,b,w):
 				h.install_unit(anchor(f,col),tool,w)
+	if h.phase>=0:
+		# Horizontal strokes use the pressed storey. A trailing partial room past the boundary creates no extra facility.
+		var endpoint:=clampi(end.x,WEST,EAST-1)
+		h.live_build_events.append({"tick":h.elapsed_ticks,"tool":tool,"from":[start.x,start.y],"to":[endpoint,start.y],"cost":q.cost})
+		if not h.creative: h.service_build_spend+=int(q.cost)
 	return q

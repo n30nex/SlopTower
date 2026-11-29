@@ -86,6 +86,12 @@ var visitor_purchases := PackedInt32Array()
 var day_cafes: Array[int] = []
 var dawn_checkpoint := {}
 var elapsed_ticks := 0
+var live_build_events: Array[Dictionary] = []
+var opening_tomorrow := {} # Installed room -> initial occupancy when its first service day opens.
+var service_build_spend := 0
+var service_floor_count := 0
+var service_deck_upkeep := 0
+var service_hotel_wages := 0
 
 func _init(site := "interchange"):
 	site_id = site if site in Sites.IDS else "interchange"
@@ -118,7 +124,7 @@ func make_transit(itinerary: Array):
 	var grade := 4 if creative else rating-1
 	var settings := {"floors": LEVELS, "population": itinerary.size(), "wave_size": maxi(1, itinerary.size()),
 		"district_height": LEVELS, "cars_per_district": cars, "car_capacity": Growth.LOCAL_SEATS[grade],
-		"floors_per_second": 1, "door_seconds": 3, "served_stops": stops, "stairs_above": stairs}
+		"floors_per_second": 1, "door_seconds": 3, "served_stops": stops.duplicate(), "stairs_above": stairs.duplicate()}
 	transport.configure(settings)
 	transport.configure_extra(settings,self)
 	if transport.built():
@@ -186,8 +192,8 @@ func room_unlock_rating(kind: String) -> int:
 func can_build_kind(kind: String) -> bool:
 	return ROOMS.has(kind) and (creative or rating >= room_unlock_rating(kind))
 
-func purchase(cost: int) -> bool:
-	if phase != -1 or not can_afford(cost):
+func purchase(cost: int, quoted_placement := false) -> bool:
+	if (phase != -1 and not quoted_placement) or not can_afford(cost):
 		return false
 	if not creative: cash -= cost
 	return true
@@ -214,6 +220,10 @@ func install_unit(unit: int, kind: String, tiles: int):
 	rent[unit] = 1
 	satisfaction[unit] = 70
 	findings[unit] = "Newly opened."
+	if phase>=0:
+		opening_tomorrow[unit]=occupancy[unit]
+		occupancy[unit]=0
+		findings[unit]="Fitting out. Opens tomorrow."
 
 func demolish(unit: int) -> bool:
 	if unit <= 0 or unit >= rooms.size() or rooms[unit] == "Empty" or condos.owned(unit) or not purchase(Plan.CLEAR_COST):
@@ -290,7 +300,7 @@ func toggle_stop(f: int) -> bool:
 	return true
 
 func add_stair(f: int) -> bool:
-	if f < 1 or f >= floors_built: return false
+	if phase>=0 or f < 1 or f >= floors_built: return false
 	var col := clampi(-4,layout.left[f],layout.right[f]-1)
 	var placed := layout.apply(self,"Stairs",Vector2i(col,f),Vector2i(col,f))
 	if placed.ok and col == -4: layout.stair_columns[f-1] = Plan.DEFAULT_COLUMN
@@ -361,6 +371,10 @@ func start_day() -> bool:
 	# Loading at runtime avoids a circular preload with the save reader.
 	dawn_checkpoint = load("res://career/saves.gd").planning_snapshot(self)
 	elapsed_ticks = 0
+	service_floor_count=floors_built
+	service_deck_upkeep=stairs.count(true)*8
+	for f in service_floor_count: service_deck_upkeep+=ceili(58.0*(layout.right[f]-layout.left[f])/8)
+	service_hotel_wages=operations.wages(self)
 	visits.resize(rooms.size())
 	visits.fill(0)
 	visitor_purchases.resize(rooms.size())
@@ -442,7 +456,7 @@ func begin_phase():
 	var itinerary: Array = []
 	if phase == 3:
 		for unit: int in units_in_use():
-			if rooms[unit] == "Hotel":
+			if rooms[unit] == "Hotel" and not opening_tomorrow.has(unit):
 				for i in operations.reserve(self, unit):
 					home.append(unit)
 					current_unit.append(0)
@@ -516,7 +530,7 @@ func tick():
 		begin_phase()
 	# Larger buildings cover more lift travel per clock interval. Every substep
 	# still uses the same FIFO dispatcher, door dwell and recorded traveler states.
-	var ticks_per_interval := maxi(1, ceili(floors_built/12.0))
+	var ticks_per_interval := maxi(1, ceili(service_floor_count/12.0))
 	for step in ticks_per_interval:
 		if sim.finished(): break
 		sim.tick()
@@ -580,20 +594,18 @@ func settle():
 	var trade := 0
 	var utility_loss := 0
 	var visitor_receipts := 0
-	var wages := operations.wages(self)
+	var wages := service_hotel_wages
 	var upkeep: int = (cars * 110 if layout.lift_installed else 0) + wages + maintenance.crew*Maintenance.WAGE + transport.upkeep() + credit.interest() + utilities.upkeep()
-	for f in floors_built: upkeep += ceili(58.0*(layout.right[f]-layout.left[f])/8)
+	upkeep += service_deck_upkeep
 	var hotel_income := 0
 	var condo_upkeep := 0
-	for connected in stairs:
-		if connected: upkeep += 8
 	var quality_total := 0
 	var leased := 0
 	var lost := service_misses + visitor_misses + maintenance.misses
 	var population := 0
 	for unit: int in units_in_use():
 		var kind := rooms[unit]
-		if not ROOMS.has(kind):
+		if opening_tomorrow.has(unit) or not ROOMS.has(kind):
 			continue
 		upkeep += ROOMS[kind][3]
 		if Venues.CAPACITY.has(kind):
@@ -689,8 +701,9 @@ func settle():
 	var net := operating_net + condos.proceeds + int(civic_statement.get("civic_grant",0))
 	cash += net
 	var average := quality_total / maxi(1, leased)
-	rating = Growth.earned(rating,population,average,operating_net,floors_built)
+	rating = Growth.earned(rating,population,average,operating_net,service_floor_count)
 	receipt = {"day":day, "rents":rents,"sales":trade,"upkeep":upkeep,"net":net,"quality":average,"unreachable":lost,"population":population}
+	if service_build_spend>0: receipt["service_construction"]=service_build_spend
 	receipt.merge(venue_totals)
 	receipt.merge(venues.programs.totals())
 	receipt.merge(concourse_ledger)
@@ -713,6 +726,12 @@ func settle():
 	if not civic_statement.is_empty(): summary += "   ·   City grant $%d" % civic_statement.civic_grant
 	if condo_upkeep>0: summary += "   ·   Condo sales $%d   ·   Dues $%d" % [condos.proceeds,condos.dues]
 	summary += "   ·   Upkeep $%d   ·   Net $%d" % [upkeep,net]
+	for unit: int in opening_tomorrow:
+		occupancy[unit]=opening_tomorrow[unit]
+		findings[unit]="Newly opened."
+	opening_tomorrow.clear()
+	live_build_events.clear()
+	service_build_spend=0
 	day += 1
 	phase = -1
 	clock_minute = DAWN

@@ -1,7 +1,7 @@
-name: City inspection Windows playtest
+name: Live construction Windows playtest
 on:
   push:
-    branches: ['feature/civic-review', 'release/inspection-day-playtest-1']
+    branches: ['feature/live-construction', 'release/live-construction-playtest-1']
   workflow_dispatch:
 permissions:
   contents: read
@@ -22,6 +22,11 @@ jobs:
         with:
           path: previous-concert-game
           ref: 3c321a19c3b76ef6b70f56342f5fb1cf10a691f8
+      - name: Check out the previous city inspection game
+        uses: actions/checkout@v4
+        with:
+          path: previous-inspection-game
+          ref: b8aab4125d6d243419ea78a12ab34cb39aa402f0
       - name: Export the game independently twice
         shell: pwsh
         run: |
@@ -29,10 +34,10 @@ jobs:
           $first = Join-Path $env:RUNNER_TEMP 'first-export'
           ./tools/Build-StationHouse.ps1 -Godot $env:TRANSIT_EDITOR -OutputDirectory $first
           ./tools/Build-StationHouse.ps1 -Godot $env:TRANSIT_EDITOR
-          $candidate = 'SlopTower-StationHouse-0.10.0-Windows-x64'
+          $candidate = 'SlopTower-StationHouse-0.11.0-Windows-x64'
           $output = Join-Path $env:RUNNER_TEMP 'inspection-results'
           New-Item -ItemType Directory -Force $output | Out-Null
-          $manifest = Join-Path $output 'station-house-0.10.0-payload.json'
+          $manifest = Join-Path $output 'station-house-0.11.0-payload.json'
           python ./tools/pack_contents.py (Join-Path $first "$candidate/SlopTower.pck") --write-reference $manifest
           if ($LASTEXITCODE -ne 0) { throw 'Could not fingerprint the first export.' }
           $archive = (Resolve-Path "dist/$candidate.zip").Path
@@ -66,6 +71,29 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $old)) { throw 'Missing historical show checkpoints.' }
           & $env:TRANSIT_EDITOR --headless --main-pack (Join-Path $env:CIVIC_INSTALL 'SlopTower.pck') --script $script -- resume $old
           if ($LASTEXITCODE -ne 0) { throw 'The operating concert or its accounts changed.' }
+      - name: Read occupied tower saves from the previous city inspection game
+        shell: pwsh
+        run: |
+          $script = (Resolve-Path ./tools/Check-LiveBuildMigration.gd).Path
+          $fixture = Join-Path $env:RUNNER_TEMP 'genuine-inspection-checkpoints.json'
+          & $env:TRANSIT_EDITOR --headless --path ./previous-inspection-game/benchmark --import
+          if ($LASTEXITCODE -ne 0) { throw 'Could not import the previous city inspection game.' }
+          & $env:TRANSIT_EDITOR --headless --path ./previous-inspection-game/benchmark --script $script -- write $fixture --next-day
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $fixture)) { throw 'The previous build did not produce occupied saves.' }
+          & $env:TRANSIT_EDITOR --headless --main-pack (Join-Path $env:CIVIC_INSTALL 'SlopTower.pck') --script $script -- resume $fixture --next-day
+          if ($LASTEXITCODE -ne 0) { throw 'The new build changed a historical service day.' }
+      - name: Replay unedited service-day bytes from all three prior careers
+        shell: pwsh
+        run: |
+          $script = (Resolve-Path ./tools/verify-live-build-saves.gd).Path
+          foreach ($source in 'previous-game','previous-concert-game','previous-inspection-game') {
+            $original = Join-Path $env:RUNNER_TEMP "$source-unedited.json"
+            $project = "./$source/benchmark"
+            & $env:TRANSIT_EDITOR --headless --path $project --script $script -- write-legacy $original
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $original)) { throw "Could not capture the old wire format from $source." }
+            & $env:TRANSIT_EDITOR --headless --main-pack (Join-Path $env:CIVIC_INSTALL 'SlopTower.pck') --script $script -- read-legacy $original
+            if ($LASTEXITCODE -ne 0) { throw "Unedited save from $source did not resume exactly." }
+          }
       - name: Run a second district inspection at 1080p
         shell: pwsh
         run: |
@@ -74,20 +102,28 @@ jobs:
           $report | Write-Output
           $result = $report | Where-Object { $_ -match '^\{' } | Select-Object -Last 1 | ConvertFrom-Json
           if ($status -ne 0 -or -not $result.passed) { throw 'The 1080p Harbour inspection failed.' }
+      - name: Exercise the operating construction desk at 1080p
+        shell: pwsh
+        run: |
+          $report = & $env:TRANSIT_EDITOR --headless --audio-driver Dummy --main-pack (Join-Path $env:CIVIC_INSTALL 'SlopTower.pck') --script (Resolve-Path ./tools/verify-live-construction.gd) -- --live-build-1080
+          $status = $LASTEXITCODE
+          $report | Write-Output
+          $result = $report | Where-Object { $_ -match '^\{' } | Select-Object -Last 1 | ConvertFrom-Json
+          if ($status -ne 0 -or -not $result.passed) { throw 'The operating desk failed at 1080p.' }
       - name: Keep the verified game and both-build reference
         uses: actions/upload-artifact@v4
         with:
-          name: City-inspection-Windows-development
+          name: Live-construction-Windows-development
           path: |
             dist/*Windows-x64.zip
             dist/*Windows-x64.zip.sha256
-            ${{ runner.temp }}/inspection-results/station-house-0.10.0-payload.json
+            ${{ runner.temp }}/inspection-results/station-house-0.11.0-payload.json
           if-no-files-found: error
           retention-days: 14
       - name: Record the verified resource reference
         shell: pwsh
         run: |
-          $ref = (Get-Content -Raw (Join-Path $env:CIVIC_EVIDENCE 'station-house-0.10.0-payload.json') | ConvertFrom-Json | ConvertTo-Json -Depth 5 -Compress)
+          $ref = (Get-Content -Raw (Join-Path $env:CIVIC_EVIDENCE 'station-house-0.11.0-payload.json') | ConvertFrom-Json | ConvertTo-Json -Depth 5 -Compress)
           Write-Host "STATION_REFERENCE $ref"
   gallery:
     name: Render the inspection, denial and grant
@@ -99,13 +135,13 @@ jobs:
       - uses: ./.github/actions/setup-godot
       - uses: actions/download-artifact@v4
         with:
-          name: City-inspection-Windows-development
+          name: Live-construction-Windows-development
           path: ${{ runner.temp }}/candidate-archive
       - name: Photograph the booked visit, blocked route and successful inspection
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $archive = @(Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP 'candidate-archive') -Recurse -Filter 'SlopTower-StationHouse-0.10.0-Windows-x64.zip')
+          $archive = @(Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP 'candidate-archive') -Recurse -Filter 'SlopTower-StationHouse-0.11.0-Windows-x64.zip')
           if ($archive.Count -ne 1) { throw 'Expected a single verified game archive.' }
           $game = Join-Path $env:RUNNER_TEMP 'gallery-game'
           Expand-Archive -LiteralPath $archive[0].FullName -DestinationPath $game
@@ -153,7 +189,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: City-inspection-native-gameplay
+          name: Live-construction-native-gameplay
           path: ${{ runner.temp }}/inspection-gallery
           if-no-files-found: warn
           retention-days: 14
@@ -167,13 +203,13 @@ jobs:
       - uses: ./.github/actions/setup-godot
       - uses: actions/download-artifact@v4
         with:
-          name: City-inspection-Windows-development
+          name: Live-construction-Windows-development
           path: ${{ runner.temp }}/window-archive
       - name: Exercise both window modes with an occupied tower
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $files = @(Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP 'window-archive') -Recurse -File -Filter 'SlopTower-StationHouse-0.10.0-Windows-x64.zip')
+          $files = @(Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP 'window-archive') -Recurse -File -Filter 'SlopTower-StationHouse-0.11.0-Windows-x64.zip')
           if ($files.Count -ne 1) { throw 'Expected one qualified game.' }
           $game = Join-Path $env:RUNNER_TEMP 'window-game'
           Expand-Archive -LiteralPath $files[0].FullName -DestinationPath $game
@@ -193,14 +229,73 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: City-inspection-Windows-window-evidence
+          name: Live-construction-Windows-window-evidence
           path: ${{ runner.temp }}/window-evidence
+          if-no-files-found: warn
+          retention-days: 14
+  live_gallery:
+    name: Build while passengers travel in the visible Windows game
+    needs: playtest
+    runs-on: windows-2022
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-godot
+      - uses: actions/download-artifact@v4
+        with:
+          name: Live-construction-Windows-development
+          path: ${{ runner.temp }}/live-archive
+      - name: Watch the quote, purchase and operating clock
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archives = @(Get-ChildItem -Path (Join-Path $env:RUNNER_TEMP 'live-archive') -Recurse -File -Filter 'SlopTower-StationHouse-0.11.0-Windows-x64.zip')
+          if ($archives.Count -ne 1) { throw 'Expected one verified Windows package.' }
+          $game = Join-Path $env:RUNNER_TEMP 'live-install'
+          $pictures = Join-Path $env:RUNNER_TEMP 'live-build-gallery'
+          $env:APPDATA = Join-Path $env:RUNNER_TEMP 'live-build-profile'
+          New-Item -ItemType Directory -Force -Path $env:APPDATA,$pictures | Out-Null
+          Expand-Archive -LiteralPath $archives[0].FullName -DestinationPath $game
+          $script = (Resolve-Path ./tools/verify-live-construction.gd).Path
+          $pack = Join-Path $game 'SlopTower.pck'
+          $output = & $env:TRANSIT_EDITOR --verbose --rendering-method forward_plus --rendering-driver d3d12 --audio-driver Dummy --windowed --resolution 1280x720 --main-pack $pack --script $script -- "--live-build-capture=$pictures" 2>&1
+          $status = $LASTEXITCODE
+          $output | Write-Output
+          $report = $output | Where-Object { "$_" -match '^\{' } | Select-Object -Last 1 | ConvertFrom-Json
+          if ($status -ne 0 -or -not $report.passed) { throw 'Visible live construction failed.' }
+          $worksite = (Resolve-Path ./tools/verify-live-worksite.gd).Path
+          $stages = & $env:TRANSIT_EDITOR --verbose --rendering-method forward_plus --rendering-driver d3d12 --audio-driver Dummy --windowed --resolution 1280x720 --main-pack $pack --script $worksite -- "--worksite-capture=$pictures" 2>&1
+          $status = $LASTEXITCODE
+          $stages | Write-Output
+          $report = $stages | Where-Object { "$_" -match '^\{' } | Select-Object -Last 1 | ConvertFrom-Json
+          if ($status -ne 0 -or -not $report.passed) { throw 'The working room or its opening morning did not render correctly.' }
+          foreach ($expected in 'live-build-preview','live-build-room','worksite-fitting','worksite-open') {
+            if (-not (Test-Path -LiteralPath (Join-Path $pictures "$expected.jpg"))) { throw "Missing native frame $expected." }
+          }
+          $frames = @(Get-ChildItem -LiteralPath $pictures -Filter '*.jpg' -File)
+          if ($frames.Count -lt 2) { throw 'The building preview and completed stroke were not captured.' }
+          foreach ($frame in $frames) {
+            $name = $frame.BaseName
+            $base64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($frame.FullName))
+            Write-Host "::group::Capture $name"
+            for ($pos = 0; $pos -lt $base64.Length; $pos += 4096) {
+              $piece = $base64.Substring($pos,[Math]::Min(4096,$base64.Length - $pos))
+              Write-Host "STATION_IMAGE $name $pos $piece"
+            }
+            Write-Host "::endgroup::"
+          }
+      - name: Keep live construction evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Operating-tower-construction
+          path: ${{ runner.temp }}/live-build-gallery
           if-no-files-found: warn
           retention-days: 14
   publish_playtest:
     name: Publish and verify the Windows playtest
-    if: github.ref == 'refs/heads/release/inspection-day-playtest-1'
-    needs: [playtest, gallery, native_window]
+    if: github.ref == 'refs/heads/release/live-construction-playtest-1'
+    needs: [playtest, gallery, native_window, live_gallery]
     runs-on: windows-2022
     timeout-minutes: 24
     permissions:
@@ -210,7 +305,7 @@ jobs:
       - uses: ./.github/actions/setup-godot
       - uses: actions/download-artifact@v4
         with:
-          name: City-inspection-Windows-development
+          name: Live-construction-Windows-development
           path: ${{ runner.temp }}/qualified-playtest
       - name: Publish the tested ZIP and verify a fresh public download
         shell: pwsh
@@ -219,14 +314,14 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $drop = Join-Path $env:RUNNER_TEMP 'qualified-playtest'
-          $packages = @(Get-ChildItem -LiteralPath $drop -Recurse -File -Filter 'SlopTower-StationHouse-0.10.0-Windows-x64.zip')
-          $references = @(Get-ChildItem -LiteralPath $drop -Recurse -File -Filter 'station-house-0.10.0-payload.json')
+          $packages = @(Get-ChildItem -LiteralPath $drop -Recurse -File -Filter 'SlopTower-StationHouse-0.11.0-Windows-x64.zip')
+          $references = @(Get-ChildItem -LiteralPath $drop -Recurse -File -Filter 'station-house-0.11.0-payload.json')
           if ($packages.Count -ne 1 -or $references.Count -ne 1) { throw 'Missing verified package or reference.' }
           $zip = $packages[0]
           $expected = ((Get-Content -LiteralPath "$($zip.FullName).sha256" -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
           if ((Get-FileHash -LiteralPath $zip.FullName).Hash.ToLowerInvariant() -ne $expected) { throw 'The qualified ZIP changed.' }
-          $tag = 'station-house-v0.10.0-playtest.1'
-          $name = 'SlopTower-StationHouse-0.10.0-Playtest-1-Windows-x64.zip'
+          $tag = 'station-house-v0.11.0-playtest.1'
+          $name = 'SlopTower-StationHouse-0.11.0-Playtest-1-Windows-x64.zip'
           $releaseDir = Join-Path $env:RUNNER_TEMP 'public-assets'
           New-Item -ItemType Directory -Path $releaseDir -Force | Out-Null
           $upload = Join-Path $releaseDir $name
@@ -234,15 +329,17 @@ jobs:
           [IO.File]::WriteAllText("$upload.sha256", "$expected  $name" + [Environment]::NewLine)
           gh release view $tag --repo $env:GITHUB_REPOSITORY --json tagName *> $null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag $upload "$upload.sha256" --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --latest=false --title 'Inspection day – Windows playtest 1' --notes-file releases/inspection-day-playtest-1.md
+            gh release create $tag $upload "$upload.sha256" --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --latest=false --title 'Live construction – Windows playtest 1' --notes-file releases/live-construction-playtest-1.md
             if ($LASTEXITCODE -ne 0) { throw 'Public playtest upload failed.' }
           }
           $publishedCommit = gh api "repos/$env:GITHUB_REPOSITORY/commits/$tag" --jq .sha
           if ($LASTEXITCODE -ne 0 -or $publishedCommit -ne $env:GITHUB_SHA) { throw 'The playtest tag points to another revision.' }
           $download = Join-Path $env:RUNNER_TEMP 'clean-public-playtest'
-          gh release download $tag --repo $env:GITHUB_REPOSITORY --dir $download
-          if ($LASTEXITCODE -ne 0) { throw 'Could not download the public playtest.' }
+          New-Item -ItemType Directory -Force -Path $download | Out-Null
+          $publicUrl = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/$tag"
           $received = Join-Path $download $name
+          Invoke-WebRequest -Uri "$publicUrl/$name" -OutFile $received -MaximumRetryCount 3 -RetryIntervalSec 3
+          Invoke-WebRequest -Uri "$publicUrl/$name.sha256" -OutFile "$received.sha256" -MaximumRetryCount 3 -RetryIntervalSec 3
           $posted = ((Get-Content -Raw -LiteralPath "$received.sha256").Trim() -split '\s+')[0]
           if ($posted -ne $expected -or (Get-FileHash -LiteralPath $received).Hash -ne $expected) { throw 'Public game and tested game differ.' }
           $install = Join-Path $download 'installed'

@@ -50,6 +50,7 @@ var last_tools := {}
 var group := ""
 var tool := ""
 var dragging := false
+var stroke_day := -1
 var start := Vector2i.ZERO
 var pointer := Vector2.ZERO
 var preview := {}
@@ -104,7 +105,7 @@ func setup(station, root: Control, toolbar: HBoxContainer):
 
 func toggle_palette():
 	if panel.visible: close_palette()
-	elif host.house.phase < 0: open_group("Structure")
+	else: open_group("Structure")
 
 func enter_inspect():
 	close_palette()
@@ -127,9 +128,26 @@ func reset():
 	after_state.clear()
 	last_tools.clear()
 
+func group_available(group_name: String) -> bool:
+	if host.house.phase < 0: return true
+	for kind: String in GROUPS[group_name]:
+		if Plan.live_tool(kind): return true
+	return false
+
+func tool_hint(kind: String) -> String:
+	if host.house.phase >= 0:
+		if not Plan.live_tool(kind): return "Available at dawn."
+		if kind == "Shaft": return "Click a closed upper street lift stop to open it for the next departures."
+		if kind == "Stairs": return "Click the upper of two existing storeys. The next departures can use the new stairs."
+	if Plan.WIDTH.has(kind):
+		var detail := "%d tiles per %s. Click to place one or drag to repeat." % [Plan.WIDTH[kind],kind.to_lower()]
+		if host.house.phase >= 0: detail += " Opens next day."
+		return detail
+	return HINTS.get(kind,"")
+
 func open_group(group_name: String):
-	if host.house.phase >= 0: return
-	host.set_inspector_visible(false)
+	if not group_available(group_name): return
+	if host.house.phase < 0: host.set_inspector_visible(false)
 	if group_name == "Underground" and group != group_name and host.house.layout.street_ready(host.house): host.frame_basement_tools()
 	var ready: bool = host.house.layout.street_ready(host.house)
 	if not ready and group_name != "Structure":
@@ -146,10 +164,11 @@ func open_group(group_name: String):
 	if group_name == "Structure": fallback = "Floor" if ready else "Lobby"
 	var kind: String = last_tools.get(group_name,fallback)
 	if group_name == "Structure" and not ready: kind = "Lobby"
+	if host.house.phase >= 0 and not Plan.live_tool(kind): kind = fallback
 	choose(kind)
 
 func choose(kind: String):
-	if host.house.phase >= 0: return
+	if host.house.phase >= 0 and not Plan.live_tool(kind): return
 	for group_name: String in GROUPS:
 		if kind in GROUPS[group_name]:
 			group = group_name
@@ -177,8 +196,14 @@ func refresh():
 	var ready: bool = h.layout.street_ready(h)
 	for group_name: String in group_buttons:
 		var button: Button = group_buttons[group_name]
-		button.disabled = h.phase >= 0
-	if h.phase >= 0 and panel.visible: close_palette()
+		button.disabled = not group_available(group_name)
+		if button.disabled: button.tooltip_text = "Available at dawn."
+		elif h.phase >= 0 and group_name == "Transport": button.tooltip_text = "Add stairs or open a street lift stop."
+		elif h.phase >= 0 and group_name == "Structure": button.tooltip_text = "Lay supported floor tiles  [B]"
+		else: button.tooltip_text = GROUP_HINTS[group_name]
+	if dragging and stroke_day != h.day:
+		dragging = false
+		preview.clear()
 	mark_group()
 	if not panel.visible: return
 	heading_label.text = group
@@ -186,14 +211,16 @@ func refresh():
 	for kind: String in buttons:
 		var button: Button = buttons[kind]
 		mark_button(button,kind == tool)
-		button.disabled = (not ready and kind != "Lobby") or (Plan.WIDTH.has(kind) and not h.can_build_kind(kind))
-		if Plan.WIDTH.has(kind):
+		var dawn_only: bool = h.phase >= 0 and not Plan.live_tool(kind)
+		button.disabled = dawn_only or (not ready and kind != "Lobby") or (Plan.WIDTH.has(kind) and not h.can_build_kind(kind))
+		if dawn_only: button.tooltip_text = "Available at dawn."
+		elif Plan.WIDTH.has(kind):
 			button.tooltip_text = ("%d tiles · %s" % [Plan.WIDTH[kind],host.money(h.ROOMS[kind][0])]) if h.can_build_kind(kind) else "Unlocks at rating %d" % h.room_unlock_rating(kind)
-		else: button.tooltip_text = HINTS[kind]
-	hint.text = HINTS.get(tool,"")
+		else: button.tooltip_text = tool_hint(kind)
+	hint.text = tool_hint(tool) if not tool.is_empty() else ""
 	if not ready and group != "Structure": hint.text = "Build a street lobby with the Structure tool to unlock this equipment."
-	if Plan.WIDTH.has(tool): hint.text = "%d tiles per %s. Click to place one or drag to repeat." % [Plan.WIDTH[tool],tool.to_lower()]
-	undo_button.disabled = undo_state.is_empty()
+	undo_button.disabled = h.phase >= 0 or undo_state.is_empty()
+	undo_button.tooltip_text = "Operating construction is paid on placement." if h.phase >= 0 else "Undo the last construction stroke  [Ctrl+Z]"
 
 func over_controls(point: Vector2) -> bool:
 	if is_instance_valid(host.overview) and host.overview.pointer_over(point): return true
@@ -211,6 +238,7 @@ func hover(point: Vector2):
 	queue_redraw()
 
 func begin(point: Vector2):
+	stroke_day = host.house.day
 	start = host.board.grid_cell(point)
 	dragging = true
 	hover(point)
@@ -222,18 +250,21 @@ func finish(point: Vector2):
 
 func commit_stroke(kind: String, origin: Vector2i, destination: Vector2i):
 	var h = host.house
+	var operating: bool = h.phase >= 0
+	if operating: host.status_until = Time.get_ticks_msec()+4200
 	var result: Dictionary = h.layout.quote(h,kind,origin,destination)
 	if not result.ok:
 		host.note = result.reason
 		host.sound.feedback(&"reject")
 		host.refresh()
 		return
-	var before := Saves.snapshot(h)
+	var before := {} if operating else Saves.snapshot(h)
 	result = h.layout.apply(h,kind,origin,destination)
 	if result.ok:
-		undo_state = before
-		after_state = Saves.snapshot(h)
-		undo_kind = kind
+		if not operating:
+			undo_state = before
+			after_state = Saves.snapshot(h)
+			undo_kind = kind
 		var placed := kind
 		var cue := &"remove" if placed in ["Remove","Remove link","Clear basement"] else &"build"
 		host.sound.feedback(cue,Vector2(Plan.world_x(origin.x),(result.floor+0.5)*host.board.H))
@@ -253,8 +284,9 @@ func commit_stroke(kind: String, origin: Vector2i, destination: Vector2i):
 		else:
 			host.note = "%s %s" % [caption(result),("cleared." if placed in ["Remove","Remove link"] else "built.")]
 		if not h.creative: host.note += "  "+host.money(result.cost)
+		if operating and Plan.WIDTH.has(placed): host.note += "  Opens Day %d." % (h.day+1)
 		if placed == "Lobby": choose("Floor")
-		if selected >= 0: host.pick(selected,false)
+		if selected >= 0 and not operating: host.pick(selected,false)
 		else: host.refresh()
 
 func undo():

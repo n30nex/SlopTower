@@ -99,6 +99,14 @@ func changed_pixels(a: Image, b: Image) -> int:
 			if maxi(absi(one.r8-two.r8),maxi(absi(one.g8-two.g8),absi(one.b8-two.b8)))>=16: changes += 1
 	return changes
 
+func isolate_instance(batch: MultiMesh, index: int):
+	if index!=0:
+		var transform := batch.get_instance_transform(index)
+		var pose := batch.get_instance_custom_data(index)
+		batch.set_instance_transform(0,transform)
+		batch.set_instance_custom_data(0,pose)
+	batch.visible_instance_count = 1
+
 func photograph_review(id: int, foot: Vector3):
 	focus_at(Vector2(foot.x,foot.y+.88),7.5)
 	var phase := float(posmod(id*37,24))*.261799
@@ -115,14 +123,22 @@ func photograph_review(id: int, foot: Vector3):
 	batch.set_instance_transform(index,saved)
 	metrics.folio_pixels = changed_pixels(visible,actor_crop(removed,foot))
 	check(metrics.folio_pixels>=4,"The inspector's own checklist occupies visible pixels in the close cutaway")
-	refresh(writing_time+PI/1.44)
-	var raised: Image = await photograph("inspector-looks-up")
-	metrics.review_motion_pixels = changed_pixels(visible,actor_crop(raised,foot))
-	check(metrics.review_motion_pixels>=8,"Writing and looking back up move the rendered inspector")
-	refresh(writing_time+PI/1.44)
+	var raised_time := writing_time+PI/1.44
+	refresh(raised_time)
+	await photograph("inspector-looks-up")
+	# Freeze the room and keep only the two authentic instances while measuring the gesture.
+	draw = refresh(writing_time)
+	isolate_instance(board.people.multimesh,draw.body)
+	isolate_instance(board.belongings.multimesh,draw.prop)
+	var writing: Image = await photograph()
+	board.actors.material.set_shader_parameter("motion_time",raised_time)
+	var raised: Image = await photograph()
+	metrics.review_motion_pixels = changed_pixels(actor_crop(writing,foot),actor_crop(raised,foot))
+	check(metrics.review_motion_pixels>=8,"Only the actual inspector and folio change pixels while writing and looking back up")
 	var held: Image = await photograph()
 	metrics.held_pixels = changed_pixels(actor_crop(raised,foot),actor_crop(held,foot))
-	check(metrics.held_pixels<=4,"Holding the presentation clock holds the inspection pose")
+	check(metrics.held_pixels<=4,"Holding the presentation clock holds the isolated inspector")
+	refresh(raised_time)
 
 func exercise():
 	var h := House.new("interchange")
@@ -136,6 +152,7 @@ func exercise():
 	verify_encoding()
 	focus_at(Vector2(h.layout.center(unit),board.H*1.5),25)
 	var seen := {}
+	var photographed := false
 	for tick in 900:
 		if h.phase<0: break
 		var stage: String = h.civic.live.get("stage","")
@@ -157,9 +174,12 @@ func exercise():
 			var unique: bool = board.field_folios==[id] and h.current_unit[id]==unit and not draw.is_empty()
 			if not check(unique and draw.action==Actors.REVIEW and draw.foot.distance_to(foot)<.005,"One reviewer stands at the addressed tenant independently of its desk seats"): return
 			check(board.visible_people.has(id) and board.person_at(board.camera.unproject_position(board.visible_people[id]))==id,"The person in the checking pose can be selected at the actual room")
-			if not output.is_empty(): await photograph_review(id,foot)
-			focus_at(Vector2(h.layout.center(unit),board.H*1.5),25)
 			seen[stage]=true
+		if stage=="onsite" and not output.is_empty() and not photographed and h.clock_minute>=10*60:
+			metrics.photographed_minute = h.clock_minute
+			await photograph_review(id,board.inspector_spot(unit))
+			focus_at(Vector2(h.layout.center(unit),board.H*1.5),25)
+			photographed = true
 		if stage in ["passed","denied"] and seen.has("onsite"):
 			var draw := refresh(3.0)
 			var at_lobby: bool = h.current_unit[id]==0 and not draw.is_empty() and draw.action==Actors.IDLE and board.field_folios==[id]
@@ -169,6 +189,7 @@ func exercise():
 		h.tick()
 	for label in ["outbound-walk","outbound-car","onsite","returning-walk","returning-car","filed"]:
 		check(seen.get(label,false),"Observe "+label+" from the real simulated itinerary")
+	if not output.is_empty(): check(photographed,"Photograph the onsite visit after the morning arrivals")
 	metrics.observed = seen.keys()
 	var highrise := House.new()
 	highrise.set_mode("example")

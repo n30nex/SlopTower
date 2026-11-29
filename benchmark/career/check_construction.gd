@@ -157,8 +157,9 @@ func check_tenant_strokes():
 	expect(dawn!=null and Saves.snapshot(dawn)==Saves.snapshot(h),"Direct-build frontage and tenant widths round-trip in a planning save")
 	expect(h.start_day(),"A directly built tower opens for work")
 	if h.phase >= 0:
-		before = Saves.snapshot(h)
-		expect(not place(h,"Office",-4,4,-4,4).ok and Saves.snapshot(h)==before,"A running tower refuses an otherwise affordable roof placement")
+		var fitted:=p.anchor(4,-4)
+		expect(place(h,"Office",-4,4,-4,4).ok and h.cash==0 and h.opening_tomorrow.has(fitted) and h.occupancy[fitted]==0,
+			"An affordable supported roof office can be fitted out during service for the following day")
 
 func check_stop_and_frontage():
 	var h := House.new()

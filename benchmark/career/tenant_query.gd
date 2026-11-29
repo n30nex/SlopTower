@@ -138,7 +138,7 @@ func scorecard(h, unit: int) -> Dictionary:
 		var f: int = h.layout.floor_of(unit)
 		var col: int = h.layout.column_of(unit)
 		for adjacent: int in [h.layout.room_at(h,f,col-1),h.layout.room_at(h,f,col+h.layout.width(unit))]:
-			if adjacent>=0 and h.rooms[adjacent]=="Café": noise=8
+			if adjacent>=0 and h.rooms[adjacent]=="Café" and not h.opening_tomorrow.has(adjacent): noise=8
 	var music: int = h.venues.noise(unit,h) if h.venues.has_show else 0
 	var price: int = 0 if kind=="Condo" else (h.rent[unit]-1)*14
 	var power: int = h.utilities.quality_loss(unit)

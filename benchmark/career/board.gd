@@ -16,6 +16,7 @@ var subgrade := SubgradeArt.new()
 var native_soil := []
 var basement_cell := Vector2i(0,0)
 var architecture: Node3D
+var worksite_groups := {}
 var sign_parent: Node3D
 var outer_city := Node3D.new()
 var cursor := MeshInstance3D.new()
@@ -228,6 +229,7 @@ func floor_plate(parts: Array, f: int, y: float, west: float, east: float, heigh
 	if east>edge: box(parts,(edge+east)*.5,y,z,east-edge,height,front_edge-opening_z,ink)
 
 func rebuild():
+	worksite_groups.clear()
 	if is_instance_valid(architecture):
 		architecture.visible = false
 		architecture.queue_free()
@@ -358,10 +360,11 @@ func build_detail(group: Dictionary):
 		for section: Vector3i in house.layout.sections(house,f):
 			var unit := section.z
 			var kind: String = house.rooms[unit] if unit >= 0 else "Empty"
+			var fitting_out: bool = house.opening_tomorrow.has(unit)
 			room_origin = (section.x+section.y*.5)*Plan.TILE
 			room_scale = minf(1.5,section.y*.25)
 			var x := 0.0
-			if kind != "Empty":
+			if kind != "Empty" and not fitting_out:
 				for lamp_x in [-4.5,3.5]:
 					box(lamps,x+lamp_x,y+3.26,-0.4,3.8,0.11,0.24,LIGHT)
 			var accent := Color("#758e91") if posmod(section.x,8)<4 else Color("#b68a68")
@@ -370,6 +373,9 @@ func build_detail(group: Dictionary):
 			if is_finite(sign_x):
 				box(kit,sign_x,y+2.05,-3.02,7.0,0.82,0.18,DARK)
 				title_3d("CONCOURSE" if kind == "Lobby" else ("FOR LEASE" if kind == "Empty" else kind.to_upper()),Vector3(sign_x,y+2.06,-2.86),0.49)
+			if fitting_out:
+				worksite_groups[group.start] = group
+				continue
 			if kind!="Empty":
 				for side_panel in [-1,1]:
 					box(kit,x+side_panel*5.9,y+2.14,-3.03,3.25,1.28,0.10,Color("#679aa8"))
@@ -801,6 +807,15 @@ func reserve_instances(mesh: MultiMesh, required: int):
 		mesh.visible_instance_count = 0
 
 func redraw_traffic(alpha := 1.0, motion_time := 0.0):
+	if not worksite_groups.is_empty() and house.opening_tomorrow.is_empty():
+		# Only cached detail slices that contained fitting-out rooms change at dawn.
+		for group: Dictionary in worksite_groups.values():
+			if is_instance_valid(group.detail):
+				group.detail.hide()
+				group.detail.queue_free()
+				group.detail = null
+		worksite_groups.clear()
+		update_visible_geometry()
 	subgrade.update(2.0*clampf(alpha,0,.999) if house.phase>=0 else 0.0)
 	sky_art.update_clock(lighting.last_minute,lighting.night)
 	interior_art.set_motion(motion_time,lighting.last_minute)

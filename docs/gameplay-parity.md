@@ -4,6 +4,10 @@ Closing an office floor’s only lift stop in Station House costs the café cust
 
 Station House 0.7 connects that decision to a particular room and person. Select an employee, follow the camera into their queue, see the bank’s headcount, change its service at dawn and read the next renewal in the room inspector. The player can also sell condos, schedule technicians and resume the tower during a trip.
 
+## Building during service
+
+The construction shelf works while the tower runs or pauses. New rooms, supported deck extensions, public stairs and reopened street lift stops appear immediately. The day's existing passengers keep their car, queue and itinerary. Later passenger groups can use the changed connections, and new tenants open the next morning. In a matched run, a $250 stop purchased while the city inspector was riding recovered a return journey at 14:06. The unchanged tower reported no return route. [Player controls and financial results](../releases/station-house-0.11.0.md) · [Operating construction model checks](../benchmark/career/check_live_building.gd)
+
 ## The tower desk
 
 | Player action | What the game now does | Reproducible check |
@@ -41,6 +45,10 @@ The second Harbour garage earned $288 from 12 additional returns and cost $1,680
 In *SimTower*, the player could inspect a person’s destination and stress, schedule elevators by time of day and carry housekeeping staff to vacated rooms. Express lifts connected transfer lobbies, while escalators served public and commercial floors. Offices, condo sales, hotel stays and shops brought in money on different terms. See printed pages 16–21, 48–55 and 60–65. [Maxis, *SimTower* manual](https://manuals.plus/m/a433f22aaf4c1fedd7d2cd5fdcf38572160626e08c2d600f073e684e3869ca5f.pdf)
 
 *Yoot Tower* gave the player sites with different space constraints, starting capital and demand. The player chose lift stops, operated shops and restaurants, and could inspect individual businesses’ daily gains and losses. Time of day and season changed as the simulation ran. Theater attendance could fall when the same film played too long. [GameSpot, *Yoot Tower* review](https://www.gamespot.com/reviews/yoot-tower-review/1900-2532036/) · [Macs Only!, hands-on review](https://macsonly.com/article/1998/review-of-sega-s-yoot-tower) · [ATPM, *Yoot Tower* review](https://www.atpm.com/5.02/page15.shtml)
+
+## Remaining build and management goals
+
+Today each storey has one connected deck. Independent lift banks already exchange passengers where their public stops overlap. Multi-wing layouts still need separate frontages, a buildable transfer lobby or skybridge, and a way to see the resulting passenger paths and cost. The existing repair crew handles tenant equipment. A building-wide emergency with a response crew, affected rooms and a recoverable outcome is a separate open system. Five ratings and a voluntary city grant are playable. A late-game rating inspection and a tower-top project remain open.
 
 ## Coverage and acceptance tests
 

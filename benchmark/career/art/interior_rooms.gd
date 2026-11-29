@@ -32,7 +32,54 @@ func bake(kind: String, accent: bool, material: Material) -> ArrayMesh:
 			"Café": coffee_bar()
 			"Shop": boutique()
 			"Music Hall": bandstand()
+			"Fit-out": fitting_out()
 	return finish(material)
+
+func fitting_out():
+	# Exposed galvanized wall studs and fresh boards waiting to be fixed in place.
+	for x in [-6.85,-5.60,-4.35]:
+		box(x,1.47,-2.48,.11,2.55,.18,STEEL,METAL)
+		box(x+.07,1.47,-2.55,.085,2.55,.32,IRON,METAL)
+	for y in [.22,2.76]: box(-5.60,y,-2.48,2.68,.11,.23,STEEL,METAL)
+	rail(Vector3(-6.8,.30,-2.35),Vector3(-4.36,2.69,-2.35),.041,GOLD,METAL)
+	panel(PackedVector2Array([Vector2(-6.50,.15),Vector2(-4.96,.15),Vector2(-4.75,1.81),Vector2(-6.29,1.81)]),-1.36,.13,WALNUT)
+	panel(PackedVector2Array([Vector2(-6.33,.15),Vector2(-5.08,.15),Vector2(-4.94,1.57),Vector2(-6.19,1.57)]),-1.22,.09,LINEN)
+	# A pair of folding trestles supports the print table.
+	for x in [-2.55,.38]:
+		for z in [-.42,.57]:
+			for side in [-1,1]:
+				rail(Vector3(x+side*.50,.15,z),Vector3(x+side*.13,1.18,z),.092,GOLD)
+			box(x,.67,z,.60,.09,.09,WALNUT)
+		box(x,1.17,.075,.48,.15,1.30,CLAY)
+	box(-1.09,1.25,.10,4.72,.13,1.49,WALNUT)
+	box(-1.09,1.33,.10,4.82,.065,1.55,LINEN)
+	# A drawing hangs over the front edge, with a floor outline and divider marks.
+	box(-.72,1.375,.33,1.79,.024,1.03,PETROL)
+	box(-.72,1.06,.874,1.79,.62,.035,PETROL)
+	for x in [-1.45,-.92,.02]: box(x,1.075,.898,.025,.31,.016,LINEN)
+	for y in [.92,1.23]: box(-.72,y,.899,1.49,.024,.018,LINEN)
+	box(-1.19,1.09,.900,.50,.022,.018,LINEN)
+	box(-.21,1.09,.900,.42,.022,.018,LINEN)
+	for x in [-2.71,-2.40]:
+		rail(Vector3(x,1.48,-.37),Vector3(x,1.48,.67),.114,LINEN)
+		disk(x,1.48,.676,.054,.018,WALNUT)
+	# A metal paint pail and the three-legged work light stand clear of the table.
+	upright(2.15,.78,.14,.75,.34,.37,TEAL,GLAZE)
+	upright(2.15,.78,.69,.76,.386,.386,STEEL,METAL)
+	upright(2.15,.78,.759,.779,.33,.33,MAIZE)
+	rail(Vector3(1.82,.68,.81),Vector3(1.94,1.01,.81),.025,STEEL,METAL)
+	rail(Vector3(1.94,1.01,.81),Vector3(2.36,1.01,.81),.025,STEEL,METAL)
+	rail(Vector3(2.36,1.01,.81),Vector3(2.48,.68,.81),.025,STEEL,METAL)
+	for toe in [Vector3(3.72,.15,.94),Vector3(5.28,.15,.94),Vector3(4.50,.15,-.26)]:
+		rail(toe,Vector3(4.50,.86,.47),.064,IRON,METAL)
+	upright(4.50,.47,.43,2.28,.061,.053,STEEL,METAL)
+	upright(4.50,.47,1.21,1.34,.091,.091,GOLD,METAL)
+	plaque(4.50,2.26,.43,1.20,.78,.35,.095,GOLD,METAL)
+	plaque(4.50,2.26,.64,1.01,.60,.080,.060,INK)
+	plaque(4.50,2.26,.69,.88,.47,.055,.025,PEARL,LIT)
+	for x in [4.24,4.50,4.76]: box(x,2.26,.73,.027,.48,.024,STEEL,METAL)
+	for x in [4.18,4.82]: box(x,2.72,.42,.067,.26,.10,IRON,METAL)
+	box(4.50,2.85,.42,.70,.060,.10,IRON,METAL)
 
 func clock_face(x: float, y: float, z: float):
 	disk(x,y,z,.55,.15,INK)
