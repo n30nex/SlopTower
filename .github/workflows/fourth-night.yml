@@ -98,7 +98,7 @@ jobs:
           New-Item -ItemType Directory -Path $gallery,$env:APPDATA -Force | Out-Null
           $pack = Join-Path $game 'SlopTower.pck'
           $fixture = (Resolve-Path ./tools/verify-playbill-desk.gd).Path
-          $run = & $env:TRANSIT_EDITOR --rendering-method forward_plus --rendering-driver d3d12 --audio-driver Dummy --windowed --resolution 1280x720 --main-pack $pack --script $fixture -- "--playbill-capture=$gallery" 2>&1
+          $run = & $env:TRANSIT_EDITOR --verbose --rendering-method forward_plus --rendering-driver d3d12 --audio-driver Dummy --windowed --resolution 1280x720 --main-pack $pack --script $fixture -- "--playbill-capture=$gallery" 2>&1
           $status = $LASTEXITCODE
           $run | Write-Output
           $result = $run | Where-Object { "$_" -match '^\{' } | Select-Object -Last 1 | ConvertFrom-Json
