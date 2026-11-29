@@ -153,6 +153,13 @@ var condo_scenario_button: Button
 var service_scenario_button: Button
 var fit_out_options: VBoxContainer
 
+func install_window_shutdown():
+	var scene_tree := get_tree()
+	if scene_tree.current_scene != self or scene_tree.root.has_node("StationWindowShutdown"): return
+	var shutdown := preload("res://career/window_shutdown.gd").new()
+	shutdown.name = "StationWindowShutdown"
+	scene_tree.root.add_child(shutdown)
+
 func _ready():
 	if "--verify" in OS.get_cmdline_user_args():
 		verification = true
@@ -160,6 +167,7 @@ func _ready():
 		print(JSON.stringify({"errors": errors, "passed": errors.is_empty()}))
 		get_tree().quit(0 if errors.is_empty() else 1)
 		return
+	if DisplayServer.get_name() == "Windows": install_window_shutdown.call_deferred()
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--photo=") or arg.begins_with("--visual-check=") or arg == "--starter-tower": start_vacant = false
 	if start_vacant:
