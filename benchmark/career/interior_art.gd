@@ -3,6 +3,7 @@ extends RefCounted
 ## one batch per furnishing design, with immutable mesh resources shared between slices.
 const Plan = preload("res://career/floor_plan.gd")
 const RoomSet = preload("res://career/art/interior_rooms.gd")
+const CondoDisplay = preload("res://career/art/condo_display.gd")
 const Finish = preload("res://career/art/interior_finish.gdshader")
 const SLOTS := [-4.8,0.0,4.8]
 const HEIGHT := 3.8
@@ -103,6 +104,7 @@ func schedule(batch: Dictionary, mesh: Mesh, xf: Transform3D, seed: float, stage
 func mount_group(parent: Node3D, house, first: int, end: int):
 	station = house
 	var batch := {}
+	var condo_bays: Array = []
 	for f in range(first,end):
 		for section: Vector3i in house.layout.sections(house,f):
 			if section.z < 0: continue
@@ -118,6 +120,11 @@ func mount_group(parent: Node3D, house, first: int, end: int):
 				if accent and not clear_of_lifts(house,f,x,1.77*stretch): continue
 				var xf := Transform3D(Basis.from_scale(Vector3(stretch,1,1)),Vector3(x,f*HEIGHT,0))
 				var phase := posmod(section.z*37+i*19,127)/127.0
+				if kind=="Condo":
+					var room := "Window"
+					if accent: room = "Study" if slot==(4.8 if design==0 else 0.0) else "Bedroom"
+					condo_bays.append([section.z,room,xf,phase])
+					continue
 				schedule(batch,mesh_for(kind,accent),xf,phase,section.z if kind=="Music Hall" and not accent else -1)
 				if (kind=="Hotel" and not accent) or (kind=="Lobby" and accent and slot!=0.0):
 					var available := section.y*Plan.TILE*.5-absf(slot*stretch)-.14
@@ -129,6 +136,10 @@ func mount_group(parent: Node3D, house, first: int, end: int):
 						var display_xf := Transform3D(Basis.from_scale(Vector3(print_scale,print_scale,1)),Vector3(x,f*HEIGHT+2.46-.695*print_scale,-2.427))
 						schedule(batch,mural_frame,display_xf,phase)
 						schedule(batch,mural_mesh(house.site_id),display_xf,phase)
+	if not condo_bays.is_empty():
+		var condos := CondoDisplay.new()
+		condos.mount(house,condo_bays,finish,meshes)
+		parent.add_child(condos)
 	if batch.is_empty(): return
 	var gallery := Node3D.new()
 	gallery.name = "FurnishedRooms"

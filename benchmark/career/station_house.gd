@@ -6,9 +6,11 @@ const Transport = preload("res://career/transport.gd")
 const Growth = preload("res://career/growth.gd")
 const Venues = preload("res://career/venues.gd")
 const Credit = preload("res://career/credit.gd")
+const CondoMarket = preload("res://career/condos.gd")
 const Utilities = preload("res://career/utilities.gd")
 const Plan = preload("res://career/floor_plan.gd")
 const NightShift = preload("res://career/night_shift.gd")
+const OpenHouse = preload("res://career/open_house.gd")
 const LEVELS := Growth.MAX_LEVELS
 const PHASES := ["Morning arrivals", "Lunch at the café", "Back to work", "Evening departures", "Overnight"]
 const DEPARTURES := [420, 705, 795, 1040]
@@ -17,6 +19,7 @@ const NEXT_DAWN := 1800
 const ROOMS := {
 	"Office": [3200, 18, 58, 80],
 	"Apartment": [2600, 10, 82, 65],
+	"Condo": CondoMarket.ROOM,
 	"Café": [1900, 0, 0, 70],
 	"Hotel": [4000, 14, 95, 150],
 	"Shop": Venues.SHOP_ROOM,
@@ -55,6 +58,7 @@ var operations := HotelService.new(Plan.SLOTS)
 var transport := Transport.new(LEVELS)
 var venues := Venues.new()
 var credit := Credit.new()
+var condos := CondoMarket.new()
 var utilities := Utilities.new()
 var night_stage := 0
 var crew_by_person := {}
@@ -118,6 +122,8 @@ func set_mode(mode: String):
 		layout.lift_top = floors_built-1
 	elif mode == "night_shift":
 		NightShift.setup(self)
+	elif mode == "open_house":
+		OpenHouse.setup(self)
 	else: sim = make_transit([])
 
 func units_in_use() -> Array:
@@ -127,6 +133,14 @@ func units_in_use() -> Array:
 
 func can_afford(cost: int) -> bool:
 	return creative or cash >= cost
+
+static func money(value: int) -> String:
+	var digits := str(absi(value))
+	var split := digits.length()-3
+	while split > 0:
+		digits = digits.insert(split,",")
+		split -= 3
+	return ("-$" if value < 0 else "$")+digits
 
 func floor_limit() -> int:
 	return LEVELS if creative else int(Growth.LIMITS[rating-1])
@@ -168,19 +182,20 @@ func build_unit(unit: int, kind: String) -> bool:
 func install_unit(unit: int, kind: String, tiles: int):
 	layout.remember(unit,tiles)
 	rooms[unit] = kind
-	occupancy[unit] = 0 if kind == "Hotel" else ceili(ROOMS[kind][1] * 0.55)
+	occupancy[unit] = 0 if kind in ["Hotel","Condo"] else ceili(ROOMS[kind][1] * 0.55)
 	operations.dirty[unit] = 0
 	rent[unit] = 1
 	satisfaction[unit] = 70
 	findings[unit] = "Newly opened."
 
 func demolish(unit: int) -> bool:
-	if unit <= 0 or unit >= rooms.size() or rooms[unit] == "Empty" or not purchase(Plan.CLEAR_COST):
+	if unit <= 0 or unit >= rooms.size() or rooms[unit] == "Empty" or condos.owned(unit) or not purchase(Plan.CLEAR_COST):
 		return false
 	clear_unit(unit)
 	return true
 
 func clear_unit(unit: int):
+	if condos.owned(unit): return
 	layout.forget(unit)
 	rooms[unit] = "Empty"
 	occupancy[unit] = 0
@@ -260,7 +275,7 @@ func add_car() -> bool:
 	return true
 
 func set_rent(unit: int, band: int) -> bool:
-	if phase != -1 or unit < 0 or unit >= rooms.size() or rooms[unit] not in ["Office", "Apartment", "Hotel"] or band < 0 or band > 2:
+	if phase != -1 or unit < 0 or unit >= rooms.size() or rooms[unit] not in ["Office","Apartment","Hotel","Condo"] or condos.owned(unit) or band < 0 or band > 2:
 		return false
 	rent[unit] = band
 	return true
@@ -279,6 +294,7 @@ func venue_status(unit: int) -> String:
 	return venues.status(self,unit)
 
 func person_role(person: int) -> String:
+	if condos.viewing_by_person.has(person): return "Homebuyer"
 	if crew_by_person.has(person): return "Housekeeper"
 	if visitor_by_person.has(person): return "Visitor"
 	match venues.kind_for_person(person):
@@ -289,13 +305,15 @@ func person_role(person: int) -> String:
 		"Hotel": return "Hotel guest"
 		"Office": return "Office worker"
 		"Apartment": return "Resident"
+		"Condo": return "Condo owner"
 	return "Traveler"
 
 func mobility_for(person: int) -> int:
 	if person < 0 or person >= home.size() or crew_by_person.has(person): return Transit.GENERAL_ROUTE
-	if visitor_by_person.has(person) or venues.destinations.has(person): return Transit.PUBLIC_ROUTE
+	if visitor_by_person.has(person) or venues.destinations.has(person) or condos.viewing_by_person.has(person): return Transit.PUBLIC_ROUTE
 	var kind := rooms[home[person]]
 	if kind == "Hotel": return Transit.STEP_FREE_ROUTE
+	if kind == "Condo": return Transit.PUBLIC_ROUTE
 	if kind == "Office" and phase in [1,2]: return Transit.PUBLIC_ROUTE
 	return Transit.GENERAL_ROUTE
 
@@ -327,7 +345,7 @@ func start_day() -> bool:
 			if rooms[unit] != "Hotel" and not Sites.attends(site_id, day, rooms[unit], person):
 				continue
 			home.append(unit)
-			current_unit.append(unit if rooms[unit] in ["Apartment","Hotel"] else 0)
+			current_unit.append(unit if rooms[unit] in ["Apartment","Hotel","Condo"] else 0)
 	operations.assign_workers(self)
 	for worker in operations.crew:
 		var target := operations.assigned_unit[worker]
@@ -345,6 +363,7 @@ func start_day() -> bool:
 			home.append(cafe)
 			current_unit.append(0)
 	venues.prepare(self)
+	condos.prepare(self)
 	evening_guest_start = home.size()
 	night_stage = 0
 	phase = 0
@@ -390,7 +409,9 @@ func begin_phase():
 		var kind := rooms[unit]
 		var source := current_unit[person]
 		var target := source
-		if venues.destinations.has(person):
+		if condos.viewing_by_person.has(person):
+			target = condos.target(person,source,phase)
+		elif venues.destinations.has(person):
 			target = venues.target(person,source,phase,night_stage)
 		elif crew_by_person.has(person):
 			if phase == 0: target = unit
@@ -405,7 +426,7 @@ func begin_phase():
 			match phase:
 				0:
 					if kind == "Office": target = unit
-					if kind == "Apartment": target = 0
+					if kind in ["Apartment","Condo"]: target = 0
 				1:
 					if kind == "Office" and source == unit and person % 5 != 0:
 						var cafe := nearest_cafe(unit)
@@ -465,6 +486,9 @@ func register_arrivals():
 		var unit := home[person]
 		var reached: bool = sim.state[id] == sim.DONE
 		if reached: current_unit[person] = trip[2]
+		if condos.viewing_by_person.has(person):
+			condos.arrive(person,trip[2],reached,sim.wait_seconds[id])
+			continue
 		if venues.destinations.has(person):
 			venues.complete(person,trip[2],reached,clock_minute)
 			continue
@@ -492,6 +516,8 @@ func register_arrivals():
 
 func settle():
 	var rents := 0
+	var office_rent := 0
+	var apartment_rent := 0
 	var trade := 0
 	var utility_loss := 0
 	var visitor_receipts := 0
@@ -499,6 +525,7 @@ func settle():
 	var upkeep: int = (cars * 110 if layout.lift_installed else 0) + wages + transport.upkeep() + credit.interest() + utilities.upkeep()
 	for f in floors_built: upkeep += ceili(58.0*(layout.right[f]-layout.left[f])/8)
 	var hotel_income := 0
+	var condo_upkeep := 0
 	for connected in stairs:
 		if connected: upkeep += 8
 	var quality_total := 0
@@ -536,7 +563,18 @@ func settle():
 			for adjacent: int in [layout.room_at(self,f,col-1),layout.room_at(self,f,col+layout.width(unit))]:
 				if adjacent >= 0 and rooms[adjacent] == "Café": noise = 8
 		var show_noise := venues.noise(unit,self)
-		var score := clampi(roundi(92 - duration * 0.9 - failures * 85 - (rent[unit] - 1) * 14 - noise - show_noise - utilities.quality_loss(unit)), 0, 100)
+		var price_penalty := 0 if kind=="Condo" else (rent[unit]-1)*14
+		var score := clampi(roundi(92 - duration * 0.9 - failures * 85 - price_penalty - noise - show_noise - utilities.quality_loss(unit)), 0, 100)
+		if kind=="Condo":
+			satisfaction[unit] = maxi(0,score-condos.viewing_penalty(unit))
+			condos.settle(self,unit,satisfaction[unit])
+			condo_upkeep += CondoMarket.ROOM[3]
+			lost += missed[unit]
+			population += occupancy[unit]
+			if condos.owned(unit):
+				quality_total += satisfaction[unit]
+				leased += 1
+			continue
 		if kind == "Hotel":
 			var refusal_ratio := float(operations.denied[unit]) / maxi(1, operations.requesting[unit])
 			score = maxi(0, score - roundi(30 * refusal_ratio))
@@ -558,6 +596,8 @@ func settle():
 		var collected := utilities.collected(unit,gross)
 		utility_loss += gross-collected
 		rents += collected
+		if kind=="Office": office_rent += collected
+		elif kind=="Apartment": apartment_rent += collected
 		var change := 0
 		if score >= 86: change = 2
 		elif score >= 72: change = 1
@@ -574,14 +614,18 @@ func settle():
 		if noise: findings[unit] += " · café noise"
 		if show_noise: findings[unit] += " · late music −%d" % show_noise
 	var venue_totals := venues.totals()
-	lost += venue_totals.venue_unreachable
+	lost += venue_totals.venue_unreachable + condos.missed_trips
 	visitor_sales = visitor_receipts
-	var net := rents + trade - upkeep
+	var operating_net := rents + trade + condos.dues - upkeep
+	var net := operating_net + condos.proceeds
 	cash += net
 	var average := quality_total / maxi(1, leased)
-	rating = Growth.earned(rating,population,average,net,floors_built)
+	rating = Growth.earned(rating,population,average,operating_net,floors_built)
 	receipt = {"day":day, "rents":rents,"sales":trade,"upkeep":upkeep,"net":net,"quality":average,"unreachable":lost,"population":population}
 	receipt.merge(venue_totals)
+	receipt.merge({"office_rent":office_rent,"apartment_rent":apartment_rent})
+	if condo_upkeep>0:
+		receipt.merge({"condo_sales":condos.proceeds,"condo_dues":condos.dues,"condo_closings":condos.closings,"condo_upkeep":condo_upkeep})
 	receipt.merge({"hotel_income":hotel_income,"housekeeping":wages,"interest":credit.interest(),
 		"utility_upkeep":utilities.upkeep(),"utility_lost_sales":utility_loss,"hotel_checkins":0,
 		"hotel_checkouts":0,"hotel_cleaned":0,"hotel_denied":0,"hotel_unreachable":0,"visitor_sales":visitor_sales})
@@ -591,7 +635,9 @@ func settle():
 		receipt.hotel_cleaned += operations.cleaned[unit]
 		receipt.hotel_denied += operations.denied[unit]
 		receipt.hotel_unreachable += operations.route_losses[unit]
-	summary = "Day %d closed   ·   Rent $%d   ·   Sales $%d   ·   Upkeep $%d   ·   Net $%d" % [day, rents, trade, upkeep, net]
+	summary = "Day %d closed   ·   Rent $%d   ·   Sales $%d" % [day,rents,trade]
+	if condo_upkeep>0: summary += "   ·   Condo sales $%d   ·   Dues $%d" % [condos.proceeds,condos.dues]
+	summary += "   ·   Upkeep $%d   ·   Net $%d" % [upkeep,net]
 	day += 1
 	phase = -1
 	clock_minute = DAWN

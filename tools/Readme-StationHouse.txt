@@ -1,9 +1,22 @@
-SlopTower | Station House 0.4.0
+SlopTower | Station House 0.5.0
 
 Extract the whole ZIP and open SlopTower.exe. Keep SlopTower.pck beside it.
 The game runs offline. You start with a vacant lot beside a commuter station.
 Tower > New tower also offers a waterfront site, furnished starter buildings,
 creative construction and a populated 220-floor example.
+
+Try Open house
+  Choose Play Open house on the vacant lot, or find it in Tower > New tower.
+  Floor 5 is selected. In Transit, open its street lift stop for $250.
+  Open the day to let the 11:45 buyer tour the condo and reach the lobby.
+  At dawn, Accounts lists the closing proceeds. On the next operating day
+  the new household commutes and pays dues. Its furnishings change at move-in.
+
+  To list another condo, choose Build > Condo and place four tiles for $4,600.
+  Set the asking price in Bay. District demand, buyer budgets, travel and
+  building service determine who buys. An owner pays $78 in dues per day.
+  Each condo costs $54 a day to run. During planning you can buy back a title
+  for 110% of its closing price and then relist or remove the unit.
 
 Try The night shift
   Choose Tower > New tower > Career - The night shift. The hotel is on floor

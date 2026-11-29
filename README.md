@@ -2,11 +2,11 @@
 
 SlopTower is an original, free Windows tower-management game. Build an architectural cutaway above a commuter station or a waterfront market. Follow a tenant through the morning lift queue, the office, lunch and the trip home. Tomorrow's rent, sales, hotel bookings and construction budget depend on what happened inside the building today.
 
-**Station House 0.4.0** adds upper-floor elevator banks, staff lifts, furnished rooms, sound and mid-day saves. The Windows build script produces `dist/SlopTower-StationHouse-0.4.0-Windows-x64.zip`. [Release notes](releases/station-house-0.4.0.md) · [Public Windows downloads](https://github.com/n30nex/SlopTower/releases)
+**Station House 0.5.0** adds homes you can build, sell, buy back and relist. Prospective buyers tour a real unit and judge its service. Owners commute and pay daily dues. The Windows build script produces `dist/SlopTower-StationHouse-0.5.0-Windows-x64.zip`. [Release notes](releases/station-house-0.5.0.md) · [Public Windows downloads](https://github.com/n30nex/SlopTower/releases)
 
-Extract the entire ZIP and open **SlopTower.exe**. The game plays offline. To try the new transport tools immediately, choose **Tower → New tower → Career · The night shift**. The hotel is on floor 6, its guests arrive at 17:20, and its upper lift finishes at 17:00. Open the **Transit** tab to see which bank serves the hotel and change its hours.
+Extract the entire ZIP and open **SlopTower.exe**. The game plays offline. Choose **Play Open house** on the vacant lot to prepare a fifth-floor condo for its 11:45 viewing. Open the street lift stop in **Transit**, follow the buyer, and check the next morning's statement. **Tower → New tower** also offers **The night shift**, a hotel with an evening train arriving twenty minutes after the upper lift stops taking new riders.
 
-![A day inside Station House, captured from the Windows game](docs/benchmarks/station-house-0.2.0/station-house-1080p.jpg)
+![A prospective buyer tours a fifth-floor home above the Harbour Market hotel](docs/benchmarks/station-house-0.5.0/open-house-viewing.jpg)
 
 ## Your first tower
 

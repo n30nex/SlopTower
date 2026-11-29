@@ -89,7 +89,7 @@ func full_away(unit: int) -> int:
 	return maxi(0,record.demand-CAPACITY[record.kind])
 
 func noise(unit: int, h) -> int:
-	if h.rooms[unit] not in ["Hotel","Apartment"]: return 0
+	if h.rooms[unit] not in ["Hotel","Apartment","Condo"]: return 0
 	var f: int = h.layout.floor_of(unit)
 	var left: int = h.layout.column_of(unit)
 	var right: int = left+h.layout.width(unit)

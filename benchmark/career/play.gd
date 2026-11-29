@@ -52,6 +52,13 @@ var car_button: Button
 var deck_button: Button
 var copy_button: Button
 var clear_button: Button
+var rent_caption: Label
+var property_terms: Label
+var property_traveler_button: Button
+var buyback_button: Button
+var buyback_dialog: ConfirmationDialog
+var buyback_unit := -1
+var buyback_house
 var speed_button: Button
 var next_button: Button
 var express_button: Button
@@ -110,6 +117,8 @@ var plan_size: Label
 var estimate: Label
 var estimate_note: Label
 var scenario_button: Button
+var condo_scenario_button: Button
+var fit_out_options: VBoxContainer
 
 func _ready():
 	if "--verify" in OS.get_cmdline_user_args():
@@ -209,7 +218,15 @@ func _ready():
 	transit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	transit_scroll.add_child(transit)
 	var tower := make_tab(tabs,"Tower")
-	var accounts := make_tab(tabs,"Accounts")
+	var accounts_tab := make_tab(tabs,"Accounts")
+	var accounts_scroll := ScrollContainer.new()
+	accounts_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	accounts_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	accounts_tab.add_child(accounts_scroll)
+	var accounts := VBoxContainer.new()
+	accounts.add_theme_constant_override("separation",7)
+	accounts.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	accounts_scroll.add_child(accounts)
 	bay_actions = VBoxContainer.new()
 	plan_details = VBoxContainer.new()
 	bay.add_child(plan_details)
@@ -222,25 +239,41 @@ func _ready():
 	estimate_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	scenario_button = ui.button(plan_details,"Play The night shift…",open_hotel_scenario)
 	scenario_button.tooltip_text = "Start with a working tower and a hotel that needs an evening lift"
+	condo_scenario_button = ui.button(plan_details,"Play Open house…",open_condo_scenario)
+	condo_scenario_button.tooltip_text = "Prepare a fifth-floor home for a buyer's viewing"
 	bay.add_child(bay_actions)
 	bay_actions.add_theme_constant_override("separation",10)
 	bay = bay_actions
-	ui.label(bay,"Build in the selected bay",16,UI.MINT)
+	fit_out_options = VBoxContainer.new()
+	bay.add_child(fit_out_options)
+	ui.label(fit_out_options,"Build in the selected bay",16,UI.MINT)
 	var grid := GridContainer.new()
 	grid.columns = 2
-	bay.add_child(grid)
+	fit_out_options.add_child(grid)
 	for kind: String in House.ROOMS:
 		var b: Button = ui.button(grid,"%s  $%s" % [kind,House.ROOMS[kind][0]],build_room.bind(kind))
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		room_buttons[kind] = b
 	var rent_row = ui.row(bay)
-	ui.label(rent_row,"Rent",17)
+	rent_caption = ui.label(rent_row,"Rent",17)
 	ui.spacer(rent_row)
 	for band in House.PRICES: price.add_item(band)
 	price.add_theme_font_size_override("font_size",17)
 	rent_row.add_child(price)
 	price.item_selected.connect(change_rent)
 	clear_button = ui.button(bay,"Clear selected bay  $150",clear_room)
+	buyback_button = ui.button(bay,"Buy back home…",request_buyback)
+	property_terms = ui.label(bay,"",16,UI.MUTED)
+	property_terms.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	property_traveler_button = ui.button(bay,"Inspect homebuyer",inspect_condo_traveler)
+	buyback_dialog = ConfirmationDialog.new()
+	buyback_dialog.title = "Buy back this home?"
+	buyback_dialog.ok_button_text = "Buy back home"
+	buyback_dialog.cancel_button_text = "Keep owner"
+	buyback_dialog.exclusive = true
+	add_child(buyback_dialog)
+	buyback_dialog.confirmed.connect(confirm_buyback)
+	buyback_dialog.canceled.connect(reset_buyback)
 	bank_picker = OptionButton.new()
 	bank_picker.tooltip_text = "Choose an elevator bank to manage"
 	bank_picker.add_theme_font_size_override("font_size",17)
@@ -470,6 +503,10 @@ func open_hotel_scenario():
 	construction.close_palette()
 	site_picker.present_scenario(house.site_id,"night_shift")
 
+func open_condo_scenario():
+	construction.close_palette()
+	site_picker.present_scenario(house.site_id,"open_house")
+
 func new_site(site_id: String):
 	var next := House.new(site_id)
 	var mode: String = site_picker.mode_id()
@@ -483,6 +520,8 @@ func new_site(site_id: String):
 		selected_bank_column = House.NightShift.BANK_COLUMN
 		inspector_tabs.current_tab = 1
 		pick(house.layout.room_at(house,House.NightShift.HOTEL_FLOOR,House.NightShift.HOTEL_COLUMN))
+	elif mode == "open_house":
+		pick(house.layout.anchor(House.OpenHouse.CONDO_FLOOR,House.OpenHouse.CONDO_COLUMN))
 	if not house.layout.street_ready(house): construction.choose("Lobby")
 	refresh()
 
@@ -527,6 +566,21 @@ func inspect_traveler(person: int):
 	inspector_tabs.current_tab = 1
 	refresh()
 
+func inspect_condo_traveler():
+	if house.phase<0 or house.rooms[selected]!="Condo": return
+	if house.condos.owned(selected):
+		var count: int = house.home.size()
+		for offset in count:
+			var person: int = posmod(board.watched_person+1+offset,count)
+			if house.home[person]==selected and house.person_role(person)=="Condo owner":
+				inspect_traveler(person)
+				return
+	else:
+		for person: int in house.condos.viewing_by_person:
+			if house.condos.viewing_by_person[person].unit==selected:
+				inspect_traveler(person)
+				return
+
 func refresh():
 	var kind: String = house.rooms[selected]
 	var level := Plan.floor_of(selected)
@@ -543,6 +597,7 @@ func refresh():
 		var daily_rate := roundi(House.ROOMS[kind][2] * House.RATE[house.rent[selected]])
 		info = "%d / %d occupied   ·   %d%% satisfied\n$%d per tenant per day\n%s" % [house.occupancy[selected],House.ROOMS[kind][1],house.satisfaction[selected],daily_rate,info]
 		if kind == "Hotel": info += "\n"+house.hotel_status(selected)
+	elif kind == "Condo": info = house.condos.status(house,selected)
 	elif not has_lobby: info = "Drag along the street grid to place your lobby. Its width and position are yours to choose."
 	elif kind == "Empty": info = "Open floor. Use Build to choose the exact footprint, or fit a tenant here."
 	elif kind == "Lobby": info = "Street entrance and transit interchange."
@@ -551,16 +606,45 @@ func refresh():
 	var power: String = utilities.unit_status(house,selected)
 	if not power.is_empty(): info += "\n"+power
 	unit_data.text = info
+	fit_out_options.visible = kind == "Empty"
 	for key: String in room_buttons:
 		room_buttons[key].text = key if house.creative else "%s  $%d" % [key,House.ROOMS[key][0]]
 		var col: int = house.layout.column_of(selected)
 		var tiles: int = 4 if selected < Plan.ORIGINAL else Plan.WIDTH[key]
 		room_buttons[key].disabled = not planning or selected == 0 or kind != "Empty" or not house.layout.available(house,level,col,col+tiles) or not house.can_afford(House.ROOMS[key][0]) or not house.can_build_kind(key)
 		room_buttons[key].tooltip_text = "" if house.can_build_kind(key) else "Unlocked at rating %d" % house.room_unlock_rating(key)
-	price.disabled = not planning or kind not in ["Office","Apartment","Hotel"]
+	var condo := kind == "Condo"
+	var owned: bool = condo and house.condos.owned(selected)
+	rent_caption.text = "Asking price" if condo else "Rent"
+	for band in House.PRICES.size():
+		var item: String = House.PRICES[band]
+		if condo: item += "  "+money(house.condos.ASKING[band])
+		if price.get_item_text(band) != item: price.set_item_text(band,item)
+	price.disabled = not planning or owned or kind not in ["Office","Apartment","Hotel","Condo"]
+	price.tooltip_text = "The household owns this home." if owned else ("A buyer must afford the price and complete the viewing trip." if condo else "")
 	price.select(house.rent[selected])
 	clear_button.text = "Clear selected bay" if house.creative else "Clear selected bay  $150"
-	clear_button.disabled = not planning or selected == 0 or kind == "Empty" or not house.can_afford(150)
+	clear_button.disabled = not planning or owned or selected == 0 or kind == "Empty" or not house.can_afford(150)
+	clear_button.tooltip_text = "Buy back the home before removing it." if owned else ""
+	buyback_button.visible = owned
+	property_terms.visible = condo
+	property_traveler_button.visible = condo
+	if condo:
+		property_traveler_button.text = "Inspect condo owner" if owned else "Inspect homebuyer"
+		property_traveler_button.disabled = planning or (not owned and not house.condos.viewing_by_unit.has(selected))
+		if owned:
+			property_terms.text = "%s daily dues less %s condo upkeep leaves %s per day before shared costs." % [
+				money(house.condos.DUES),money(house.condos.ROOM[3]),money(house.condos.DUES-house.condos.ROOM[3])]
+		else:
+			property_terms.text = "This asking price needs a service score of %d/100. The buyer must tour the home and return to the lobby." % house.condos.REQUIRED_SCORE[house.rent[selected]]
+			if not planning and house.condos.viewing_by_unit.has(selected):
+				var visit: Dictionary = house.condos.viewing_by_unit[selected]
+				property_terms.text += "\nTrip legs completed  %d / 2\nLift wait on completed legs  %d s" % [visit.legs,visit.wait]
+	if owned:
+		var amount: int = house.condos.buyback_cost(selected)
+		buyback_button.text = "Buy back home  "+money(amount)+"…"
+		buyback_button.disabled = not planning or not house.can_afford(amount)
+		buyback_button.tooltip_text = "Pay the household 110% of the closing price to relist or clear this home."
 	update_bank_controls(level,planning)
 	stairs_button.text = "Stairs connected below" if level > 0 and house.stairs[level-1] else ("Connect stairs below" if house.creative else "Connect stairs below  $450")
 	stairs_button.disabled = not planning or level == 0 or house.stairs[level-1] or not house.can_afford(450)
@@ -726,6 +810,7 @@ func update_plan_details(active: bool, q: Dictionary):
 	plan_details.visible = active
 	if not active: return
 	scenario_button.visible = not house.layout.street_ready(house)
+	condo_scenario_button.visible = scenario_button.visible
 	var floors: int = house.floors_built if house.layout.street_ready(house) else 0
 	var width: int = house.layout.right[0]-house.layout.left[0]
 	plan_size.text = "Street frontage   %d / %d tiles\nHeight   %d / %d floors" % [width,Plan.EAST-Plan.WEST,floors,house.floor_limit()]
@@ -744,12 +829,7 @@ func update_plan_details(active: bool, q: Dictionary):
 	estimate_note.text = "\n".join(lines)
 
 func money(value: int) -> String:
-	var digits := str(absi(value))
-	var split := digits.length()-3
-	while split > 0:
-		digits = digits.insert(split,",")
-		split -= 3
-	return ("−$" if value < 0 else "$")+digits
+	return House.money(value)
 
 func update_accounts():
 	var receipt: Dictionary = house.receipt
@@ -765,11 +845,24 @@ func update_accounts():
 		var wages: int = receipt.get("housekeeping",0)
 		var power: int = receipt.get("utility_upkeep",0)
 		var interest: int = receipt.get("interest",0)
-		var lines: Array[int] = [receipt.rents-hotel,hotel,receipt.sales-shops-halls,shops,halls,
-			-(receipt.upkeep-wages-power-interest),-wages,-power,-interest,receipt.net]
+		var names := PackedStringArray()
 		var amounts := PackedStringArray()
-		for amount: int in lines: amounts.append(money(amount))
-		statement_names.text = "Tenant rents\nHotel stays\nCafé sales\nShop sales\nConcert tickets\nBuilding & transport\nHousekeeping\nElectrical service\nInterest\nNet income"
+		if receipt.has("office_rent") and receipt.has("apartment_rent"):
+			names.append_array(["Office rent","Apartment rent"])
+			amounts.append_array([money(receipt.office_rent),money(receipt.apartment_rent)])
+		else:
+			names.append("Tenant rents")
+			amounts.append(money(receipt.rents-hotel))
+		names.append_array(["Hotel stays","Café sales","Shop sales","Concert tickets"])
+		amounts.append_array([money(hotel),money(receipt.sales-shops-halls),money(shops),money(halls)])
+		var condo_upkeep: int = receipt.get("condo_upkeep",0)
+		if receipt.has("condo_closings"):
+			names.append_array(["Condo closings","Owner dues","Condo upkeep"])
+			amounts.append_array([money(receipt.condo_sales),money(receipt.condo_dues),money(-condo_upkeep)])
+		names.append_array(["Building & transport","Housekeeping","Electrical service","Interest","Net income"])
+		for amount: int in [-(receipt.upkeep-wages-power-interest-condo_upkeep),-wages,-power,-interest,receipt.net]:
+			amounts.append(money(amount))
+		statement_names.text = "\n".join(names)
 		statement_values.text = "\n".join(amounts)
 		var lost: int = receipt.get("utility_lost_sales",0)
 		statement_note.text = "Peak power cuts reduced income by %s." % money(lost) if lost else ""
@@ -796,8 +889,32 @@ func clear_room():
 
 func change_rent(index: int):
 	if house.set_rent(selected,index):
-		note = "Rate set to "+House.PRICES[index].to_lower()+"."
+		if house.rooms[selected] == "Condo":
+			note = "Asking price set to "+money(house.condos.asking(house,selected))+"."
+		else: note = "Rate set to "+House.PRICES[index].to_lower()+"."
 	refresh()
+
+func reset_buyback():
+	buyback_unit = -1
+	buyback_house = null
+
+func request_buyback():
+	if house.phase >= 0 or not house.condos.owned(selected): return
+	var amount: int = house.condos.buyback_cost(selected)
+	if not house.can_afford(amount): return
+	buyback_unit = selected
+	buyback_house = house
+	var cost_text := "The buyback costs "+money(amount)+"." if not house.creative else "The creative budget covers "+money(amount)+"."
+	buyback_dialog.dialog_text = "%s\n%s\nThe household moves out and the condo goes back on sale." % [house.layout.address(selected),cost_text]
+	buyback_dialog.popup_centered(Vector2i(470,185))
+
+func confirm_buyback():
+	var unit := buyback_unit
+	var same_house: bool = house == buyback_house
+	reset_buyback()
+	if not same_house or house.phase >= 0 or unit != selected or not house.condos.owned(unit): return
+	var amount: int = house.condos.buyback_cost(unit)
+	changed(house.condos.buyback(house,unit),"Home bought back for "+money(amount)+". Ready to relist or clear.")
 
 func change_stop():
 	if selected_bank_column == LiftDiagram.EXPRESS:
@@ -1019,7 +1136,7 @@ func _process(delta: float):
 	if status_until>0 and Time.get_ticks_msec()>=status_until:
 		status_until = 0
 		refresh()
-	var modal_open: bool = site_picker.visible or lift_diagram.visible or settings.visible
+	var modal_open: bool = site_picker.visible or lift_diagram.visible or settings.visible or buyback_dialog.visible
 	if not modal_open and not get_viewport().gui_get_focus_owner() is LineEdit:
 		var direction := Vector2(
 			int(Input.is_physical_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) - int(Input.is_physical_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)),
@@ -1032,6 +1149,7 @@ func _process(delta: float):
 	if modal_open:
 		sound.follow(house,board,delta,true,false)
 		return
+	var operating_day: int = house.day
 	var skipping := skip_phase >= 0
 	if skip_phase >= 0:
 		advance_to_period()
@@ -1045,11 +1163,13 @@ func _process(delta: float):
 			advanced = true
 		if house.phase < 0: debt = 0
 		if advanced: refresh()
+	if house.day != operating_day and house.receipt.get("condo_closings",0)>0:
+		sound.feedback(&"keys")
 	draw_scene()
 	sound.follow(house,board,delta,paused,skipping)
 
 func _input(event: InputEvent):
-	if verification or not is_instance_valid(construction) or site_picker.visible or lift_diagram.visible or settings.visible: return
+	if verification or not is_instance_valid(construction) or site_picker.visible or lift_diagram.visible or settings.visible or buyback_dialog.visible: return
 	if construction.panel.visible and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
 		construction.close_palette()
 		get_viewport().set_input_as_handled()
@@ -1094,7 +1214,7 @@ func _notification(what: int):
 		skip_click = false
 
 func _unhandled_input(event: InputEvent):
-	if verification or not is_instance_valid(board) or photo_count >= 0 or site_picker.visible or lift_diagram.visible or settings.visible: return
+	if verification or not is_instance_valid(board) or photo_count >= 0 or site_picker.visible or lift_diagram.visible or settings.visible or buyback_dialog.visible: return
 	if event is InputEventMouseButton and event.pressed:
 		match event.button_index:
 			MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:

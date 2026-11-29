@@ -761,14 +761,14 @@ func redraw_traffic(alpha := 1.0, motion_time := 0.0):
 		located.clear()
 		for f in range(visible_low,visible_high+1):
 			for unit: int in house.layout.units_on(f):
-				if house.rooms[unit] in ["Apartment","Hotel"]:
+				if house.rooms[unit] in ["Apartment","Hotel","Condo"]:
 					for p in house.occupancy[unit]: located.append(unit)
 	var watched_unit := located[watched_person] if house.phase>=0 and watched_person>=0 and watched_person<located.size() else -1
 	for p in located.size():
 		var unit := located[p]
 		if unit<=0 or Plan.floor_of(unit)<visible_low or Plan.floor_of(unit)>visible_high: continue
 		var kind: String = house.rooms[unit]
-		var sleeping: bool = kind in ["Apartment","Hotel"] and (house.clock_minute>=1260 or house.clock_minute<=390)
+		var sleeping: bool = kind in ["Apartment","Hotel","Condo"] and (house.clock_minute>=1260 or house.clock_minute<=390)
 		var cleaning := false
 		if house.phase >= 0 and house.get("crew_by_person") != null and house.crew_by_person.has(p):
 			cleaning = house.operations.is_cleaning_staff(house.crew_by_person[p])

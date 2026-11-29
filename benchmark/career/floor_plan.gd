@@ -14,7 +14,7 @@ const LOBBY_COST := 1000
 const SHAFT_COST := 1600
 const STOP_COST := 250
 const CLEAR_COST := 150
-const WIDTH := {"Office":4, "Apartment":3, "Café":2, "Hotel":2, "Shop":3, "Music Hall":6}
+const WIDTH := {"Office":4, "Apartment":3, "Condo":4, "Café":2, "Hotel":2, "Shop":3, "Music Hall":6}
 
 var left := PackedInt32Array()
 var right := PackedInt32Array()
@@ -148,6 +148,7 @@ func street_ready(h) -> bool:
 	return h.rooms[0] == "Lobby"
 
 func blank(h):
+	h.condos.deeds.clear()
 	h.rooms.fill("Empty")
 	h.occupancy.fill(0)
 	h.floors_built = 1
@@ -291,6 +292,7 @@ func quote(h, tool: String, start: Vector2i, end: Vector2i) -> Dictionary:
 			var unit := room_at(h,f,a)
 			q["unit"] = unit
 			if unit == 0: return reject(q,"The street entrance must stay connected.")
+			if h.condos.owned(unit): return reject(q,"Buy back this owner-occupied condo for $%d in Bay before clearing it." % h.condos.buyback_cost(unit))
 			if unit > 0:
 				q.left = column_of(unit)
 				q.right = q.left+width(unit)

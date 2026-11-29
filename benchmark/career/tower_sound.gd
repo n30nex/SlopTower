@@ -8,11 +8,12 @@ const CUES := {
 	&"remove": preload("res://career/audio/strip-out.wav"),
 	&"reject": preload("res://career/audio/blocked.wav"),
 	&"confirm": preload("res://career/audio/switch.wav"),
+	&"keys": preload("res://career/audio/door-keys.wav"),
 	&"arrival": preload("res://career/audio/lift-arrival.wav"),
 	&"doors": preload("res://career/audio/lift-doors.wav"),
 }
-const LEVELS := {&"build":0.84, &"remove":0.8, &"reject":0.75, &"confirm":0.77, &"arrival":0.62, &"doors":0.39}
-const GAPS := {&"build":0.14, &"remove":0.14, &"reject":0.32, &"confirm":0.16, &"arrival":1.55, &"doors":0.56}
+const LEVELS := {&"build":0.84, &"remove":0.8, &"reject":0.75, &"confirm":0.77, &"keys":0.68, &"arrival":0.62, &"doors":0.39}
+const GAPS := {&"build":0.14, &"remove":0.14, &"reject":0.32, &"confirm":0.16, &"keys":0.68, &"arrival":1.55, &"doors":0.56}
 const MOTOR = preload("res://career/audio/lift-motor.wav")
 const DAY = preload("res://career/audio/atrium-day.wav")
 const NIGHT = preload("res://career/audio/atrium-night.wav")

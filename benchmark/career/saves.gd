@@ -35,12 +35,14 @@ static func planning_snapshot(h) -> Dictionary:
 		saved.access = bank.get("access",0)
 		saved.stops = bank.stops.slice(0,h.floors_built)
 		banks.append(saved)
-	return {"schema":5,"floor_plan":plan,"extra_banks":banks,"creative":h.creative,"site_id":h.site_id,"day":h.day,"floors":h.floors_built,"cash":h.cash,"rating":h.rating,"cars":h.cars,
+	var saved_plan := {"schema":5,"floor_plan":plan,"extra_banks":banks,"creative":h.creative,"site_id":h.site_id,"day":h.day,"floors":h.floors_built,"cash":h.cash,"rating":h.rating,"cars":h.cars,
 		"stops":h.stops.slice(0,h.floors_built),"stairs":h.stairs.slice(0,h.floors_built),"units":units,"ledger":h.receipt.duplicate(),
 		"express_stops":h.transport.express_stops.slice(0,h.floors_built),"venues":h.venues.snapshot(),"debt":h.credit.principal,
 		"escalator_links":h.transport.escalator_links.slice(0,h.floors_built),
 		"utilities":h.utilities.snapshot(),
 		"housekeeping":{"crew":h.operations.crew,"dirty":Array(h.operations.dirty.slice(0,h.floors_built*2))}}
+	if not h.condos.deeds.is_empty(): saved_plan["condo_deeds"] = h.condos.snapshot()
+	return saved_plan
 
 static func integer(v, low: int, high: int) -> bool:
 	return (v is int or v is float) and is_finite(float(v)) and float(v) == floorf(float(v)) and v >= low and v <= high
@@ -201,12 +203,26 @@ static func restore_plan(data):
 		for key in ["day","rents","sales","upkeep","net","quality","unreachable","population"]:
 			if not integer(data.ledger.get(key),-2000000000,2000000000): return null
 			h.receipt[key] = int(data.ledger[key])
-		if h.receipt.day+1 != data.day or h.receipt.net != h.receipt.rents+h.receipt.sales-h.receipt.upkeep: return null
+		var condo_keys := ["condo_sales","condo_dues","condo_closings","condo_upkeep"]
+		if condo_keys.any(func(key): return data.ledger.has(key)):
+			for key in condo_keys:
+				if not integer(data.ledger.get(key),0,2000000000): return null
+				h.receipt[key] = int(data.ledger[key])
+			var count: int = h.receipt.condo_closings
+			if h.receipt.condo_sales < count*House.CondoMarket.ASKING.front() or h.receipt.condo_sales > count*House.CondoMarket.ASKING.back(): return null
+			if h.receipt.condo_dues%House.CondoMarket.DUES!=0 or h.receipt.condo_upkeep>h.receipt.upkeep: return null
+		var property_income: int = h.receipt.get("condo_sales",0)+h.receipt.get("condo_dues",0)
+		if h.receipt.day+1 != data.day or h.receipt.net != h.receipt.rents+h.receipt.sales+property_income-h.receipt.upkeep: return null
 		for key in ["hotel_income","housekeeping","hotel_checkins","hotel_checkouts","hotel_cleaned","hotel_denied","hotel_unreachable","visitor_sales",
 			"retail_sales","ticket_sales","shop_visits","show_attendance","venue_full","venue_unreachable","venue_late","interest","utility_upkeep","utility_lost_sales"]:
 			if not integer(data.ledger.get(key,0),0,2000000000): return null
 			h.receipt[key] = int(data.ledger.get(key,0))
 		if h.receipt.hotel_income > h.receipt.rents or h.receipt.housekeeping+h.receipt.interest+h.receipt.utility_upkeep > h.receipt.upkeep: return null
+		if data.ledger.has("office_rent") or data.ledger.has("apartment_rent"):
+			for key in ["office_rent","apartment_rent"]:
+				if not integer(data.ledger.get(key),0,2000000000): return null
+				h.receipt[key] = int(data.ledger[key])
+			if h.receipt.office_rent+h.receipt.apartment_rent+h.receipt.hotel_income!=h.receipt.rents: return null
 		if h.receipt.visitor_sales + h.receipt.retail_sales + h.receipt.ticket_sales > h.receipt.sales: return null
 		if h.receipt.retail_sales > h.receipt.shop_visits*House.Venues.PRICE.Shop or h.receipt.ticket_sales > h.receipt.show_attendance*House.Venues.PRICE["Music Hall"]: return null
 	h.floors_built = int(data.floors)
@@ -218,6 +234,7 @@ static func restore_plan(data):
 	if not h.utilities.restore(data.get("utilities",{})): return null
 	h.cash = int(data.cash)
 	h.day = int(data.day)
+	if not h.condos.restore(data.get("condo_deeds",[]),h): return null
 	h.cars = int(data.cars)
 	h.rating = int(data.rating)
 	h.creative = data.get("creative",false) if data.schema >= 3 else false

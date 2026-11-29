@@ -1,7 +1,8 @@
 extends ConfirmationDialog
 const Sites = preload("res://career/sites.gd")
 const NightShift = preload("res://career/night_shift.gd")
-const MODE_IDS := ["career","creative","example","plot","creative_plot","night_shift"]
+const OpenHouse = preload("res://career/open_house.gd")
+const MODE_IDS := ["career","creative","example","plot","creative_plot","night_shift","open_house"]
 signal chosen(site_id: String)
 var options := OptionButton.new()
 var modes := OptionButton.new()
@@ -27,7 +28,7 @@ func _ready():
 	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	detail.custom_minimum_size = Vector2(480,65)
 	body.add_child(detail)
-	for label_text in ["Career  ·  Take over the existing tower","Creative  ·  Remodel the existing tower","Creative  ·  Explore a populated 220-floor tower","Career  ·  Build on a vacant lot","Creative  ·  Build on a vacant lot","Career  ·  The night shift"]:
+	for label_text in ["Career  ·  Take over the existing tower","Creative  ·  Remodel the existing tower","Creative  ·  Explore a populated 220-floor tower","Career  ·  Build on a vacant lot","Creative  ·  Build on a vacant lot","Career  ·  The night shift","Career  ·  Open house"]:
 		modes.add_item(label_text)
 	modes.select(3)
 	modes.add_theme_font_size_override("font_size",18)
@@ -47,6 +48,8 @@ func update_description(index: int):
 		detail.text = "An empty site beside the %s. Set the street entrance, lay floors and connect tenants to transport." % district
 	elif mode_id() == "night_shift":
 		detail.text = NightShift.DESCRIPTION
+	elif mode_id() == "open_house":
+		detail.text = OpenHouse.DESCRIPTION
 
 func mode_id() -> String:
 	return MODE_IDS[maxi(0,modes.selected)]

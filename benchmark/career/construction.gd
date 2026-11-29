@@ -119,6 +119,8 @@ func refresh():
 	hint.text = HINTS.get(tool,"")
 	if Plan.WIDTH.has(tool):
 		hint.text = "%d tiles per %s. Click to place one or drag to repeat." % [Plan.WIDTH[tool],tool.to_lower()]
+		if tool == "Condo":
+			hint.text = "Four tiles per home. Buyers tour by public transport. A sale pays once, then owners pay daily dues."
 	undo_button.disabled = undo_state.is_empty()
 
 func over_controls(point: Vector2) -> bool:

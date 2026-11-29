@@ -16,7 +16,8 @@ func close_day(house) -> Dictionary:
 		steps += 1
 	expect(steps < 10000, "Every phase drains")
 	var r: Dictionary = house.receipt
-	expect(r.net == r.rents + r.sales - r.upkeep and before + r.net == house.cash, "Daily ledger balances")
+	var income: int = r.rents + r.sales + r.get("condo_sales",0) + r.get("condo_dues",0)
+	expect(r.net == income - r.upkeep and before + r.net == house.cash, "Daily ledger balances")
 	return r
 
 func run() -> Array:
@@ -62,6 +63,8 @@ func run() -> Array:
 	mistakes.append_array(preload("res://career/check_night_shift.gd").new().run())
 	mistakes.append_array(preload("res://career/check_growth.gd").new().run())
 	mistakes.append_array(preload("res://career/check_credit.gd").new().run())
+	mistakes.append_array(preload("res://career/check_condos.gd").new().run())
+	mistakes.append_array(preload("res://career/check_open_house.gd").new().run())
 	mistakes.append_array(preload("res://career/check_venues.gd").new().run())
 	mistakes.append_array(preload("res://career/check_utilities.gd").new().run())
 	mistakes.append_array(preload("res://career/check_calendar.gd").new().run())

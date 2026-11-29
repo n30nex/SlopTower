@@ -31,7 +31,7 @@ func bay_load(house, unit: int) -> int:
 	match house.rooms[unit]:
 		"Lobby": return 4
 		"Office": return 6 + occupied
-		"Apartment": return 4 + occupied
+		"Apartment","Condo": return 4 + occupied
 		"Hotel": return 10 + 2 * occupied
 		"Café": return 12
 		"Shop": return 4 + int(Venues.CAPACITY["Shop"])
@@ -102,7 +102,7 @@ func unit_status(house, unit: int) -> String:
 	if percent >= 100:
 		return ""
 	var label := "Peak power %d%% · revenue −%d%%" % [percent, revenue_loss_percent(percent)]
-	if house.rooms[unit] in ["Office", "Apartment", "Hotel"]:
+	if house.rooms[unit] in ["Office","Apartment","Hotel","Condo"]:
 		label += " · satisfaction −%d" % satisfaction_loss(percent)
 	return label
 

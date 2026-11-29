@@ -121,4 +121,7 @@ func verify():
 	while h.phase>=0: h.tick()
 	expect(h.attempted[office]>0 and h.missed[office]==0 and h.receipt.rents>0,"Real tenants use the drawn shaft and pay rent")
 	print(JSON.stringify({"checks":checked,"failures":failures,"passed":failures.is_empty()}))
+	station.queue_free()
+	await process_frame
+	await create_timer(.25,true,false,true).timeout
 	quit(0 if failures.is_empty() else 1)

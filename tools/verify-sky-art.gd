@@ -108,8 +108,11 @@ func run():
 	if is_instance_valid(comparison_camera): comparison_camera.free()
 	if is_instance_valid(previous): previous.free()
 	windows.clear()
+	# Headless ticks can queue both ambience beds before the first audio mix.
+	await create_timer(.15,true,false,true).timeout
 	if is_instance_valid(station): station.free()
 	await process_frame
+	await create_timer(.40,true,false,true).timeout
 	var report := {"passed":failures.is_empty(),"checks":checks,"failures":failures,"render":samples}
 	if not output.is_empty() and DirAccess.dir_exists_absolute(output):
 		var file := FileAccess.open(output.path_join("sky-art-report.json"),FileAccess.WRITE)

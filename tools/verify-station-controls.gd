@@ -196,4 +196,7 @@ func verify():
 	var height: float = root.get_visible_rect().size.y
 	expect(roof.y>height*0.04 and lobby.y<height*0.97 and roof.y<lobby.y,"Home fits the roof and lobby of a 220-floor tower")
 	print(JSON.stringify({"checks":checks,"failures":failed,"passed":failed.is_empty()}))
+	station.queue_free()
+	await process_frame
+	await create_timer(.25,true,false,true).timeout
 	quit(0 if failed.is_empty() else 1)

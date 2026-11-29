@@ -265,4 +265,7 @@ func verify():
 	await run()
 	if not completed and failures.is_empty(): check(false,"The transit verification reached the operating receipt")
 	print(JSON.stringify({"passed":failures.is_empty(),"checks":checks,"failures":failures,"observed":measured}))
+	if is_instance_valid(station): station.queue_free()
+	await process_frame
+	await create_timer(.25,true,false,true).timeout
 	quit(0 if failures.is_empty() else 1)

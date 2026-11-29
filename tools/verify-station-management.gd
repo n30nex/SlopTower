@@ -169,4 +169,8 @@ func verify():
 	verify_copy()
 	await verify_skyline()
 	print(JSON.stringify({"passed":failures.is_empty(),"checks":checks,"errors":failures,"observed":measured}))
+	await create_timer(.15,true,false,true).timeout
+	station.queue_free()
+	await process_frame
+	await create_timer(.40,true,false,true).timeout
 	quit(0 if failures.is_empty() else 1)
