@@ -8,9 +8,11 @@ const Venues = preload("res://career/venues.gd")
 const Credit = preload("res://career/credit.gd")
 const CondoMarket = preload("res://career/condos.gd")
 const Utilities = preload("res://career/utilities.gd")
+const Maintenance = preload("res://career/maintenance.gd")
 const Plan = preload("res://career/floor_plan.gd")
 const NightShift = preload("res://career/night_shift.gd")
 const OpenHouse = preload("res://career/open_house.gd")
+const ServiceCall = preload("res://career/service_call.gd")
 const LEVELS := Growth.MAX_LEVELS
 const PHASES := ["Morning arrivals", "Lunch at the café", "Back to work", "Evening departures", "Overnight"]
 const DEPARTURES := [420, 705, 795, 1040]
@@ -60,6 +62,7 @@ var venues := Venues.new()
 var credit := Credit.new()
 var condos := CondoMarket.new()
 var utilities := Utilities.new()
+var maintenance := Maintenance.new()
 var night_stage := 0
 var crew_by_person := {}
 var visitor_by_person := {}
@@ -124,6 +127,8 @@ func set_mode(mode: String):
 		NightShift.setup(self)
 	elif mode == "open_house":
 		OpenHouse.setup(self)
+	elif mode == "service_call":
+		ServiceCall.setup(self)
 	else: sim = make_transit([])
 
 func units_in_use() -> Array:
@@ -196,6 +201,7 @@ func demolish(unit: int) -> bool:
 
 func clear_unit(unit: int):
 	if condos.owned(unit): return
+	maintenance.remove_unit(unit)
 	layout.forget(unit)
 	rooms[unit] = "Empty"
 	occupancy[unit] = 0
@@ -286,6 +292,9 @@ func set_housekeeping(count: int) -> bool:
 	operations.crew = count
 	return true
 
+func set_technicians(count: int) -> bool:
+	return maintenance.set_crew(self,count)
+
 func hotel_status(unit: int) -> String:
 	if unit < 0 or unit >= rooms.size() or rooms[unit] != "Hotel": return ""
 	return operations.status(self, unit)
@@ -294,6 +303,7 @@ func venue_status(unit: int) -> String:
 	return venues.status(self,unit)
 
 func person_role(person: int) -> String:
+	if maintenance.by_person.has(person): return "Repair technician"
 	if condos.viewing_by_person.has(person): return "Homebuyer"
 	if crew_by_person.has(person): return "Housekeeper"
 	if visitor_by_person.has(person): return "Visitor"
@@ -309,7 +319,7 @@ func person_role(person: int) -> String:
 	return "Traveler"
 
 func mobility_for(person: int) -> int:
-	if person < 0 or person >= home.size() or crew_by_person.has(person): return Transit.GENERAL_ROUTE
+	if person < 0 or person >= home.size() or crew_by_person.has(person) or maintenance.by_person.has(person): return Transit.GENERAL_ROUTE
 	if visitor_by_person.has(person) or venues.destinations.has(person) or condos.viewing_by_person.has(person): return Transit.PUBLIC_ROUTE
 	var kind := rooms[home[person]]
 	if kind == "Hotel": return Transit.STEP_FREE_ROUTE
@@ -364,6 +374,7 @@ func start_day() -> bool:
 			current_unit.append(0)
 	venues.prepare(self)
 	condos.prepare(self)
+	maintenance.prepare(self)
 	evening_guest_start = home.size()
 	night_stage = 0
 	phase = 0
@@ -413,7 +424,7 @@ func begin_phase():
 			target = condos.target(person,source,phase)
 		elif venues.destinations.has(person):
 			target = venues.target(person,source,phase,night_stage)
-		elif crew_by_person.has(person):
+		elif crew_by_person.has(person) or maintenance.by_person.has(person):
 			if phase == 0: target = unit
 			elif phase == 3: target = 0
 		elif visitor_by_person.has(person):
@@ -441,7 +452,7 @@ func begin_phase():
 		var entrance_walk := extra_walk(source)
 		var exit_walk := extra_walk(target)
 		itinerary.append([Plan.floor_of(source), Plan.floor_of(target), person, mobility_for(person), entrance_walk, exit_walk,
-			layout.center(source), layout.center(target), crew_by_person.has(person)])
+			layout.center(source), layout.center(target), crew_by_person.has(person) or maintenance.by_person.has(person)])
 	var old = sim
 	sim = make_transit(itinerary)
 	sim.inherit_car_positions(old)
@@ -456,6 +467,7 @@ func tick():
 	elapsed_ticks += 1
 	clock_minute = mini(NEXT_DAWN, clock_minute + 2)
 	operations.clean(self)
+	maintenance.work(self)
 	if phase == 4 and (not venues.has_show or night_stage == 2):
 		if clock_minute >= NEXT_DAWN: settle()
 		return
@@ -486,6 +498,9 @@ func register_arrivals():
 		var unit := home[person]
 		var reached: bool = sim.state[id] == sim.DONE
 		if reached: current_unit[person] = trip[2]
+		if maintenance.by_person.has(person):
+			maintenance.arrive(self,person,trip[2],reached)
+			continue
 		if condos.viewing_by_person.has(person):
 			condos.arrive(person,trip[2],reached,sim.wait_seconds[id])
 			continue
@@ -522,7 +537,7 @@ func settle():
 	var utility_loss := 0
 	var visitor_receipts := 0
 	var wages := operations.wages(self)
-	var upkeep: int = (cars * 110 if layout.lift_installed else 0) + wages + transport.upkeep() + credit.interest() + utilities.upkeep()
+	var upkeep: int = (cars * 110 if layout.lift_installed else 0) + wages + maintenance.crew*Maintenance.WAGE + transport.upkeep() + credit.interest() + utilities.upkeep()
 	for f in floors_built: upkeep += ceili(58.0*(layout.right[f]-layout.left[f])/8)
 	var hotel_income := 0
 	var condo_upkeep := 0
@@ -530,7 +545,7 @@ func settle():
 		if connected: upkeep += 8
 	var quality_total := 0
 	var leased := 0
-	var lost := service_misses + visitor_misses
+	var lost := service_misses + visitor_misses + maintenance.misses
 	var population := 0
 	for unit: int in units_in_use():
 		var kind := rooms[unit]
@@ -539,16 +554,18 @@ func settle():
 		upkeep += ROOMS[kind][3]
 		if Venues.CAPACITY.has(kind):
 			var gross := venues.gross(unit)
-			var collected := utilities.collected(unit,gross)
+			var supplied := utilities.collected(unit,gross)
+			var collected := maintenance.collect(unit,supplied)
 			venues.records[unit].proceeds = collected
-			utility_loss += gross-collected
+			utility_loss += gross-supplied
 			trade += collected
 			findings[unit] = venues.result(unit)
 			continue
 		if kind == "Café":
 			var gross := visits[unit]*14
-			var collected := utilities.collected(unit,gross)
-			utility_loss += gross-collected
+			var supplied := utilities.collected(unit,gross)
+			var collected := maintenance.collect(unit,supplied)
+			utility_loss += gross-supplied
 			trade += collected
 			if visits[unit] > 0:
 				visitor_receipts += roundi(float(collected)*visitor_purchases[unit]/visits[unit])
@@ -564,7 +581,7 @@ func settle():
 				if adjacent >= 0 and rooms[adjacent] == "Café": noise = 8
 		var show_noise := venues.noise(unit,self)
 		var price_penalty := 0 if kind=="Condo" else (rent[unit]-1)*14
-		var score := clampi(roundi(92 - duration * 0.9 - failures * 85 - price_penalty - noise - show_noise - utilities.quality_loss(unit)), 0, 100)
+		var score := clampi(roundi(92 - duration * 0.9 - failures * 85 - price_penalty - noise - show_noise - utilities.quality_loss(unit)-maintenance.quality_loss(unit)), 0, 100)
 		if kind=="Condo":
 			satisfaction[unit] = maxi(0,score-condos.viewing_penalty(unit))
 			condos.settle(self,unit,satisfaction[unit])
@@ -583,8 +600,9 @@ func settle():
 		leased += 1
 		if kind == "Hotel":
 			var gross := roundi(operations.arrived[unit] * ROOMS[kind][2] * RATE[rent[unit]])
-			var nightly := utilities.collected(unit,gross)
-			utility_loss += gross-nightly
+			var supplied := utilities.collected(unit,gross)
+			var nightly := maintenance.collect(unit,supplied)
+			utility_loss += gross-supplied
 			hotel_income += nightly
 			rents += nightly
 			population += occupancy[unit]
@@ -593,8 +611,9 @@ func settle():
 			if show_noise: findings[unit] += " · late music −%d" % show_noise
 			continue
 		var gross := roundi(occupancy[unit] * ROOMS[kind][2] * RATE[rent[unit]] * (1.0 - failures))
-		var collected := utilities.collected(unit,gross)
-		utility_loss += gross-collected
+		var supplied := utilities.collected(unit,gross)
+		var collected := maintenance.collect(unit,supplied)
+		utility_loss += gross-supplied
 		rents += collected
 		if kind=="Office": office_rent += collected
 		elif kind=="Apartment": apartment_rent += collected
@@ -623,6 +642,8 @@ func settle():
 	rating = Growth.earned(rating,population,average,operating_net,floors_built)
 	receipt = {"day":day, "rents":rents,"sales":trade,"upkeep":upkeep,"net":net,"quality":average,"unreachable":lost,"population":population}
 	receipt.merge(venue_totals)
+	maintenance.inspect(self)
+	receipt.merge(maintenance.ledger())
 	receipt.merge({"office_rent":office_rent,"apartment_rent":apartment_rent})
 	if condo_upkeep>0:
 		receipt.merge({"condo_sales":condos.proceeds,"condo_dues":condos.dues,"condo_closings":condos.closings,"condo_upkeep":condo_upkeep})

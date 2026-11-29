@@ -65,6 +65,8 @@ func run() -> Array:
 	mistakes.append_array(preload("res://career/check_credit.gd").new().run())
 	mistakes.append_array(preload("res://career/check_condos.gd").new().run())
 	mistakes.append_array(preload("res://career/check_open_house.gd").new().run())
+	mistakes.append_array(preload("res://career/check_maintenance.gd").new().run())
+	mistakes.append_array(preload("res://career/check_service_call.gd").new().run())
 	mistakes.append_array(preload("res://career/check_venues.gd").new().run())
 	mistakes.append_array(preload("res://career/check_utilities.gd").new().run())
 	mistakes.append_array(preload("res://career/check_calendar.gd").new().run())

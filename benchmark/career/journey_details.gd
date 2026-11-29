@@ -37,6 +37,10 @@ static func describe(house, person_id: int) -> String:
 	if person_id < 0: return "Select a traveler during the day to inspect their journey."
 	if house.phase < 0 or person_id >= house.current_unit.size(): return "The operating day has ended."
 	var who := "%s %03d" % [house.person_role(person_id),person_id+1]
+	var assignment := ""
+	if house.maintenance.by_person.has(person_id):
+		var unit: int = house.maintenance.by_person[person_id]
+		assignment = "\nWork order %s   ·   %s" % [house.layout.address(unit),house.maintenance.status(house,unit)]
 	if house.cohort_started:
 		for id in house.trips.size():
 			var trip: Array = house.trips[id]
@@ -55,5 +59,5 @@ static func describe(house, person_id: int) -> String:
 			if state == sim.ESCALATOR: route += " · %d s on escalator" % (sim.now-sim.state_since[id])
 			var lift := lift_leg(sim,id)
 			if not lift.is_empty(): route = lift+"\n"+route
-			return "%s · %s\n%s → %s\n%s" % [who,where,unit_name(house,trip[1]),unit_name(house,trip[2]),route]
-	return "%s · %s" % [who,unit_name(house,house.current_unit[person_id])]
+			return "%s · %s\n%s → %s\n%s%s" % [who,where,unit_name(house,trip[1]),unit_name(house,trip[2]),route,assignment]
+	return "%s · %s%s" % [who,unit_name(house,house.current_unit[person_id]),assignment]

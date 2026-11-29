@@ -9,16 +9,21 @@ const CUES := {
 	&"reject": preload("res://career/audio/blocked.wav"),
 	&"confirm": preload("res://career/audio/switch.wav"),
 	&"keys": preload("res://career/audio/door-keys.wav"),
+	&"repair": preload("res://career/audio/service-ratchet.wav"),
+	&"restart": preload("res://career/audio/blower-restart.wav"),
 	&"arrival": preload("res://career/audio/lift-arrival.wav"),
 	&"doors": preload("res://career/audio/lift-doors.wav"),
 }
-const LEVELS := {&"build":0.84, &"remove":0.8, &"reject":0.75, &"confirm":0.77, &"keys":0.68, &"arrival":0.62, &"doors":0.39}
-const GAPS := {&"build":0.14, &"remove":0.14, &"reject":0.32, &"confirm":0.16, &"keys":0.68, &"arrival":1.55, &"doors":0.56}
+const LEVELS := {&"build":0.84, &"remove":0.8, &"reject":0.75, &"confirm":0.77, &"keys":0.68, &"arrival":0.62, &"doors":0.39, &"repair":0.64, &"restart":0.56}
+const GAPS := {&"build":0.14, &"remove":0.14, &"reject":0.32, &"confirm":0.16, &"keys":0.68, &"arrival":1.55, &"doors":0.56, &"repair":0.42, &"restart":0.58}
 const MOTOR = preload("res://career/audio/lift-motor.wav")
 const DAY = preload("res://career/audio/atrium-day.wav")
 const NIGHT = preload("res://career/audio/atrium-night.wav")
-const FX_VOICES := 6
-const UI_VOICES := 2
+const UI_POOL := Vector2i(0,2)
+const LIFT_POOL := Vector2i(2,6)
+const WORK_POOL := Vector2i(6,8)
+const VOICE_POOLS := {&"arrival":LIFT_POOL,&"doors":LIFT_POOL,&"repair":WORK_POOL,&"restart":WORK_POOL}
+const FX_VOICES := 8
 const MIX_INTERVAL := 0.045
 
 var preferences_path := "user://audio.cfg"
@@ -44,6 +49,10 @@ var _motor_target := 0.0
 var _motor_gain := 0.0
 var _day_gain := 0.0
 var _night_gain := 0.0
+var _repair_house := 0
+var _repair_day := -1
+var _repair_revision := -1
+var _repair_states := {}
 
 func _ready() -> void:
 	_bus = AudioServer.get_bus_index(MIX_BUS)
@@ -155,8 +164,8 @@ func feedback(cue: StringName, point := Vector2.INF) -> bool:
 	var gain: float = LEVELS[cue]
 	if point.is_finite(): gain *= _proximity(point)
 	if gain < 0.025: return false
-	var lift := cue == &"arrival" or cue == &"doors"
-	for index in range(UI_VOICES if lift else 0,FX_VOICES if lift else UI_VOICES):
+	var pool: Vector2i = VOICE_POOLS.get(cue,UI_POOL)
+	for index in range(pool.x,pool.y):
 		var voice := _voices[index]
 		if voice.playing: continue
 		voice.stream = CUES[cue]
@@ -171,6 +180,7 @@ func feedback(cue: StringName, point := Vector2.INF) -> bool:
 func follow(house, board, delta: float, paused: bool, skipping: bool) -> void:
 	_focus = board.focus
 	_span = board.span
+	_listen_for_repairs(house,board.H,house.phase>=0 and not paused and not skipping and not muted and volume>0.0)
 	if muted or volume <= 0.0: return
 	if house.phase >= 0 and house.cohort_started and not paused and not skipping:
 		_sample_cars(house.sim,board.H)
@@ -193,6 +203,29 @@ func follow(house, board, delta: float, paused: bool, skipping: bool) -> void:
 	_mix_loop(_day,_day_gain)
 	_mix_loop(_night,_night_gain)
 	_mix_loop(_motor,_motor_gain)
+
+func _listen_for_repairs(house, floor_height: float, audible: bool):
+	var maintenance = house.maintenance
+	var same_shift: bool = house.get_instance_id()==_repair_house and house.day==_repair_day
+	if same_shift and maintenance.revision==_repair_revision: return
+	var next := {}
+	var nearest := {}
+	for unit: int in maintenance.by_person.values():
+		var state: String = maintenance.state(unit)
+		next[unit] = state
+		if not audible or not same_shift or _repair_states.get(unit,"")==state: continue
+		var cue: StringName
+		match state:
+			"working": cue = &"repair"
+			"repaired": cue = &"restart"
+			_: continue
+		var point := Vector2(house.layout.center(unit),(house.layout.floor_of(unit)+.5)*floor_height)
+		if not nearest.has(cue) or _proximity(point)>_proximity(nearest[cue]): nearest[cue] = point
+	for cue: StringName in nearest: feedback(cue,nearest[cue])
+	_repair_house = house.get_instance_id()
+	_repair_day = house.day
+	_repair_revision = maintenance.revision
+	_repair_states = next
 
 func _sample_cars(sim, floor_height: float) -> void:
 	var instance: int = sim.get_instance_id()

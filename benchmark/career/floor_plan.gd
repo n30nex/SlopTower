@@ -149,6 +149,7 @@ func street_ready(h) -> bool:
 
 func blank(h):
 	h.condos.deeds.clear()
+	h.maintenance = h.Maintenance.new()
 	h.rooms.fill("Empty")
 	h.occupancy.fill(0)
 	h.floors_built = 1

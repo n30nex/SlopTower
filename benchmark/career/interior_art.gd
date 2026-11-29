@@ -4,6 +4,8 @@ extends RefCounted
 const Plan = preload("res://career/floor_plan.gd")
 const RoomSet = preload("res://career/art/interior_rooms.gd")
 const CondoDisplay = preload("res://career/art/condo_display.gd")
+const Equipment = preload("res://career/art/service_equipment.gd")
+const AirFinish = preload("res://career/art/air_handler.gdshader")
 const Finish = preload("res://career/art/interior_finish.gdshader")
 const SLOTS := [-4.8,0.0,4.8]
 const HEIGHT := 3.8
@@ -11,6 +13,7 @@ const MURAL_PATH := "res://career/art/station_mural.png"
 const HARBOUR_PATH := "res://career/art/harbour_mural.png"
 const MURAL_FALLBACK := preload("res://career/art/interior_print.gd")
 var finish := ShaderMaterial.new()
+var equipment_finish := ShaderMaterial.new()
 var meshes := {}
 var murals := {}
 var mural_frame: Mesh
@@ -20,10 +23,13 @@ var last_show_minute := -2
 
 func _init():
 	finish.shader = Finish
+	equipment_finish.shader = AirFinish
 
 func set_motion(seconds: float, minutes: float = 360.0):
 	finish.set_shader_parameter("motion_seconds",seconds)
 	finish.set_shader_parameter("clock_minutes",fposmod(minutes,1440.0))
+	equipment_finish.set_shader_parameter("motion_seconds",seconds)
+	equipment_finish.set_shader_parameter("clock_minute",minutes)
 	if station == null: return
 	var time: int = station.clock_minute
 	var show_minute := time if station.phase == 4 and time >= station.Venues.DOORS and time < station.Venues.ENCORE_END else -1
@@ -105,11 +111,13 @@ func mount_group(parent: Node3D, house, first: int, end: int):
 	station = house
 	var batch := {}
 	var condo_bays: Array = []
+	var serviced_units: Array[int] = []
 	for f in range(first,end):
 		for section: Vector3i in house.layout.sections(house,f):
 			if section.z < 0: continue
 			var kind: String = house.rooms[section.z]
 			if kind != "Lobby" and not house.ROOMS.has(kind): continue
+			if house.ROOMS.has(kind): serviced_units.append(section.z)
 			var design := feature_x(house,section,f)
 			var center := (section.x+section.y*.5)*Plan.TILE
 			var stretch := minf(1.5,section.y*.25)
@@ -136,6 +144,10 @@ func mount_group(parent: Node3D, house, first: int, end: int):
 						var display_xf := Transform3D(Basis.from_scale(Vector3(print_scale,print_scale,1)),Vector3(x,f*HEIGHT+2.46-.695*print_scale,-2.427))
 						schedule(batch,mural_frame,display_xf,phase)
 						schedule(batch,mural_mesh(house.site_id),display_xf,phase)
+	if not serviced_units.is_empty():
+		var equipment := Equipment.new()
+		equipment.mount(house,serviced_units,equipment_finish,meshes)
+		parent.add_child(equipment)
 	if not condo_bays.is_empty():
 		var condos := CondoDisplay.new()
 		condos.mount(house,condo_bays,finish,meshes)

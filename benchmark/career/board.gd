@@ -2,6 +2,7 @@ extends "res://section.gd"
 const Lighting = preload("res://career/lighting.gd")
 const SkyArt = preload("res://career/sky_art.gd")
 const InteriorArt = preload("res://career/interior_art.gd")
+const ServiceEquipment = preload("res://career/art/service_equipment.gd")
 const Actors = preload("res://career/actors.gd")
 const Plan = preload("res://career/floor_plan.gd")
 const DETAIL_SPAN := 105.0
@@ -19,6 +20,7 @@ var sky_art := SkyArt.new()
 var interior_art := InteriorArt.new()
 var actors := Actors.new()
 var belongings := MultiMeshInstance3D.new()
+var repair_tools := MultiMeshInstance3D.new()
 var doors := MultiMeshInstance3D.new()
 var bank_labels := Node2D.new()
 var goal_span := 32.0
@@ -26,6 +28,7 @@ var goal_focus := Vector2.ZERO
 var framed := false
 var actor_count := 0
 var carried_count := 0
+var repair_tool_count := 0
 var watched_person := -1
 var visible_people := {}
 var person_axes := {}
@@ -85,13 +88,14 @@ func setup(model):
 	people.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	prepare_dynamic(belongings,actors.carried_mesh(),people.multimesh.instance_count,true)
 	belongings.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	prepare_dynamic(repair_tools,actors.ratchet_mesh(),house.maintenance.MAX_CREW,true)
 	prepare_dynamic(car_mesh, cube, 16, false)
 	car_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	prepare_dynamic(doors,cube,house.LEVELS*8,false)
 	markers = MultiMeshInstance3D.new()
 	prepare_dynamic(markers,cube,house.LEVELS,false)
 	var bounds := AABB(Vector3(Plan.WEST*Plan.TILE-4,-5,-8),Vector3((Plan.EAST-Plan.WEST)*Plan.TILE+8,house.LEVELS*H+16,24))
-	for node: MultiMeshInstance3D in [people,belongings,doors,car_mesh,markers]: node.multimesh.custom_aabb = bounds
+	for node: MultiMeshInstance3D in [people,belongings,repair_tools,doors,car_mesh,markers]: node.multimesh.custom_aabb = bounds
 	add_child(bank_labels)
 	bank_labels.draw.connect(draw_bank_labels)
 	bank_labels.hide()
@@ -565,6 +569,7 @@ func grid_cell(point: Vector2) -> Vector2i:
 	return Vector2i(floori(hit.x/Plan.TILE),floori(hit.y/H))
 
 func carried_item(trip: Array) -> int:
+	if house.maintenance.by_person.has(trip[0]): return Actors.TOOL_CASE
 	if span>38.0: return Actors.EMPTY_HANDS
 	var person: int = trip[0]
 	if house.crew_by_person.has(person): return Actors.CLEANING_CADDY
@@ -581,15 +586,20 @@ func actor(id: int, action: int, pos: Vector3, yaw: float, can_pick:=true, carry
 	var height := 0.89+(id*13%11)*0.017
 	var basis := Basis(Vector3.UP,yaw).scaled(Vector3(1,height,1))
 	var transform := Transform3D(basis,pos)
-	var pose := actors.pose_color(id,action,SHIRTS[id%SHIRTS.size()],carry)
+	var coat: Color = Actors.SERVICE_COAT if carry==Actors.TOOL_CASE or action==Actors.REPAIR else SHIRTS[id%SHIRTS.size()]
+	var pose := actors.pose_color(id,action,coat,carry)
 	people.multimesh.set_instance_transform(actor_count,transform)
 	people.multimesh.set_instance_custom_data(actor_count,pose)
 	if carry!=Actors.EMPTY_HANDS:
 		belongings.multimesh.set_instance_transform(carried_count,transform)
 		belongings.multimesh.set_instance_custom_data(carried_count,pose)
 		carried_count += 1
+	if action==Actors.REPAIR:
+		repair_tools.multimesh.set_instance_transform(repair_tool_count,transform)
+		repair_tools.multimesh.set_instance_custom_data(repair_tool_count,pose)
+		repair_tool_count += 1
 	if can_pick:
-		var seated := action in [Actors.DESK,Actors.DINE,Actors.CONCERT]
+		var seated := action in [Actors.DESK,Actors.DINE,Actors.CONCERT,Actors.REPAIR]
 		var center := .68 if seated else .86
 		visible_people[id] = pos+Vector3.UP*(.27 if action==Actors.SLEEP else center*height)
 		person_axes[id] = basis.z*.72 if action==Actors.SLEEP else Vector3.UP*(.52 if seated else .61)*height
@@ -659,6 +669,7 @@ func redraw_traffic(alpha := 1.0, motion_time := 0.0):
 	sim = house.sim
 	actor_count = 0
 	carried_count = 0
+	repair_tool_count = 0
 	visible_people.clear()
 	person_axes.clear()
 	actors.material.set_shader_parameter("motion_time",motion_time)
@@ -688,6 +699,11 @@ func redraw_traffic(alpha := 1.0, motion_time := 0.0):
 			var state: int = sim.state[id]
 			var unit: int = trip[2] if state == sim.WALK_OUT else trip[1]
 			var room_x: float = house.layout.center(unit) + (id%7-3)*0.49
+			var room_z := 1.3+(id%5)*.36
+			if house.maintenance.by_person.has(trip[0]):
+				var spot := technician_spot(trip[0],unit,state==sim.WALK_OUT and unit!=0)
+				room_x = spot.x
+				room_z = spot.z
 			var bank: int = sim.bank_for[id]
 			var boarding_x := landing_x(bank) if bank >= 0 else room_x
 			if sim.origin[id] == sim.destination[id]:
@@ -695,7 +711,7 @@ func redraw_traffic(alpha := 1.0, motion_time := 0.0):
 			var changing: bool = state==sim.WALK_IN and sim.transfer_from_bank[id]>=0
 			if changing: room_x = landing_x(sim.transfer_from_bank[id])
 			var x := 0.0
-			var z := 1.3+(id%5)*0.36
+			var z := room_z
 			var landing_z := -.30
 			var mode: int = sim.arrival_mode[id] if state==sim.WALK_OUT else (approach_mode(id) if state==sim.WALK_IN else state)
 			match mode:
@@ -766,6 +782,10 @@ func redraw_traffic(alpha := 1.0, motion_time := 0.0):
 	var watched_unit := located[watched_person] if house.phase>=0 and watched_person>=0 and watched_person<located.size() else -1
 	for p in located.size():
 		var unit := located[p]
+		if unit>=0 and house.phase>=0 and house.maintenance.by_person.has(p):
+			var level := Plan.floor_of(unit)
+			if level>=visible_low and level<=visible_high: draw_technician(p,unit)
+			continue
 		if unit<=0 or Plan.floor_of(unit)<visible_low or Plan.floor_of(unit)>visible_high: continue
 		var kind: String = house.rooms[unit]
 		var sleeping: bool = kind in ["Apartment","Hotel","Condo"] and (house.clock_minute>=1260 or house.clock_minute<=390)
@@ -882,14 +902,29 @@ func redraw_traffic(alpha := 1.0, motion_time := 0.0):
 	doors.multimesh.visible_instance_count = n_doors
 	people.multimesh.visible_instance_count = actor_count
 	belongings.multimesh.visible_instance_count = carried_count
+	repair_tools.multimesh.visible_instance_count = repair_tool_count
 	car_mesh.multimesh.visible_instance_count = n_car_parts
 	person_ring.visible = house.phase >= 0 and visible_people.has(watched_person)
 	if person_ring.visible:
 		person_ring.position = watched_foot+Vector3.UP*.06
 
+func technician_spot(person: int, unit: int, at_cabinet: bool) -> Vector3:
+	if unit==0:
+		return Vector3(house.layout.center(0)+.58*(person%4-1.5),.16,1.48)
+	var cabinet := ServiceEquipment.anchor_for(house,unit)
+	return cabinet+(Vector3(.43,.17,1.17) if at_cabinet else Vector3(-.23,.16,2.20))
+
+func draw_technician(person: int, unit: int):
+	var active: bool = unit!=0 and house.maintenance.state(unit)=="working"
+	var at_cabinet: bool = active or (unit!=0 and not house.maintenance.completed_at.has(unit))
+	var spot := technician_spot(person,unit,at_cabinet)
+	if active: actor(person,Actors.REPAIR,spot,-2.54)
+	else: actor(person,Actors.IDLE,spot,.54,true,Actors.TOOL_CASE)
+
 func draw_skyline_traffic(alpha: float):
 	people.multimesh.visible_instance_count = 0
 	belongings.multimesh.visible_instance_count = 0
+	repair_tools.multimesh.visible_instance_count = 0
 	doors.multimesh.visible_instance_count = 0
 	person_ring.hide()
 	reserve_instances(markers.multimesh,2*sim.open_queues.size()*(visible_high-visible_low+1))

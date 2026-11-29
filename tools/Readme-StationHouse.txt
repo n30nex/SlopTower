@@ -1,9 +1,21 @@
-SlopTower | Station House 0.5.0
+SlopTower | Station House 0.6.0
 
 Extract the whole ZIP and open SlopTower.exe. Keep SlopTower.pck beside it.
 The game runs offline. You start with a vacant lot beside a commuter station.
 Tower > New tower also offers a waterfront site, furnished starter buildings,
 creative construction and a populated 220-floor example.
+
+Try Service call
+  Choose Play Service call on the vacant lot. Office 03A has reported a
+  stopped air handler. Choose Manage repair crew, add one technician
+  for $120 per operating day, and open the day. Choose Inspect technician
+  in the affected Bay to follow the journey. The job takes 90 minutes after
+  the technician arrives. At dawn, Accounts shows wages and lost income.
+
+  In ordinary towers, weekly inspections can raise a work order for an active
+  tenant. Tower lists outstanding calls. Up to three technicians each take
+  one call per shift, oldest first. A public route or a staff lift can bring
+  them to the room. Unfinished calls carry over to the next day.
 
 Try Open house
   Choose Play Open house on the vacant lot, or find it in Tower > New tower.

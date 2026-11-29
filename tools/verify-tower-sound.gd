@@ -137,6 +137,49 @@ func check_release(path: String):
 	await create_timer(0.30,true,false,true).timeout
 	expect(day_playback.get_ref()==null and night_playback.get_ref()==null,"The mixer releases both ambient playbacks after scene teardown")
 
+func service_sounds(sound):
+	var events := {}
+	var h := House.new()
+	h.set_mode("service_call")
+	var bay: int = h.layout.anchor(h.ServiceCall.OFFICE_FLOOR,h.ServiceCall.OFFICE_COLUMN)
+	var view := Cutaway.new()
+	var location := Vector2(h.layout.center(bay),(h.ServiceCall.OFFICE_FLOOR+.5)*view.H)
+	view.focus = location
+	var receive := func(cue, point):
+		if cue in [&"repair",&"restart"]: events.get_or_add(cue,[]).append([h.clock_minute,point])
+	sound.cue_played.connect(receive)
+	sound.follow(h,view,.125,false,false)
+	h.set_technicians(1)
+	h.start_day()
+	while h.phase>=0 and not h.maintenance.completed_at.has(bay):
+		h.tick()
+		sound.follow(h,view,.125,false,false)
+	for i in 8: sound.follow(h,view,.125,true,false)
+	expect(events.get(&"repair",[])==[[h.maintenance.arrived_at.get(bay,-1),location]],
+		"Tools sound once at the assigned bay when the technician reaches it")
+	expect(events.get(&"restart",[])==[[h.maintenance.completed_at.get(bay,-1),location]],
+		"The blower sounds once at actual completion, including while revisiting the paused frame")
+	metrics["air_handler_events"] = [h.maintenance.arrived_at.get(bay,-1),h.maintenance.completed_at.get(bay,-1)]
+	sound.cue_played.disconnect(receive)
+	var skip_events: Array = []
+	var hear_skip := func(cue,_point):
+		if cue in [&"repair",&"restart"]: skip_events.append(cue)
+	sound.cue_played.connect(hear_skip)
+	var other := House.new()
+	other.set_mode("service_call")
+	other.set_technicians(1)
+	other.start_day()
+	# A loaded scene can first appear halfway through a real work order.
+	while other.phase>=0 and other.maintenance.state(bay)!="working": other.tick()
+	sound.follow(other,view,.125,true,false)
+	sound.follow(other,view,.125,false,false)
+	while other.phase>=0 and other.maintenance.state(bay)!="repaired":
+		other.tick()
+		sound.follow(other,view,.125,false,true)
+	sound.follow(other,view,.125,false,false)
+	expect(skip_events.is_empty(),"Resuming a saved job and skipping over its completion leave past sounds silent")
+	sound.cue_played.disconnect(hear_skip)
+
 func player_settings_fingerprint() -> String:
 	return FileAccess.get_sha256("user://audio.cfg") if FileAccess.file_exists("user://audio.cfg") else "absent"
 
@@ -149,6 +192,7 @@ func verify():
 	root.add_child(sound)
 	await native_mix(sound)
 	await follow_tower(sound)
+	service_sounds(sound)
 	sound.set_volume(0.24)
 	sound.set_volume(0.61)
 	var prefs := ConfigFile.new()

@@ -42,6 +42,8 @@ static func planning_snapshot(h) -> Dictionary:
 		"utilities":h.utilities.snapshot(),
 		"housekeeping":{"crew":h.operations.crew,"dirty":Array(h.operations.dirty.slice(0,h.floors_built*2))}}
 	if not h.condos.deeds.is_empty(): saved_plan["condo_deeds"] = h.condos.snapshot()
+	var maintenance: Dictionary = h.maintenance.snapshot(h)
+	if not maintenance.is_empty(): saved_plan["maintenance"] = maintenance
 	return saved_plan
 
 static func integer(v, low: int, high: int) -> bool:
@@ -218,6 +220,17 @@ static func restore_plan(data):
 			if not integer(data.ledger.get(key,0),0,2000000000): return null
 			h.receipt[key] = int(data.ledger.get(key,0))
 		if h.receipt.hotel_income > h.receipt.rents or h.receipt.housekeeping+h.receipt.interest+h.receipt.utility_upkeep > h.receipt.upkeep: return null
+		var repair_keys := ["repair_wages","repair_lost_income","repairs_completed","repair_misses","repair_backlog"]
+		if repair_keys.any(func(key): return data.ledger.has(key)):
+			for key: String in repair_keys:
+				if not integer(data.ledger.get(key),0,2000000000): return null
+				h.receipt[key] = int(data.ledger[key])
+			var wages: int = h.receipt.repair_wages
+			var techs: int = wages/House.Maintenance.WAGE
+			if wages%House.Maintenance.WAGE!=0 or techs>House.Maintenance.MAX_CREW: return null
+			if h.receipt.repairs_completed>techs or h.receipt.repair_misses>techs*2 or h.receipt.repair_backlog>Plan.SLOTS: return null
+			if wages+h.receipt.housekeeping+h.receipt.interest+h.receipt.utility_upkeep>h.receipt.upkeep: return null
+			if h.receipt.repair_lost_income>h.receipt.rents+h.receipt.sales: return null
 		if data.ledger.has("office_rent") or data.ledger.has("apartment_rent"):
 			for key in ["office_rent","apartment_rent"]:
 				if not integer(data.ledger.get(key),0,2000000000): return null
@@ -235,6 +248,11 @@ static func restore_plan(data):
 	h.cash = int(data.cash)
 	h.day = int(data.day)
 	if not h.condos.restore(data.get("condo_deeds",[]),h): return null
+	if data.has("maintenance"):
+		if not h.maintenance.restore(data.maintenance,h): return null
+	elif h.day>=House.Maintenance.INSPECTION_INTERVAL:
+		# A mature tower from an earlier release receives a full inspection interval.
+		h.maintenance.next_inspection = h.day+House.Maintenance.INSPECTION_INTERVAL
 	h.cars = int(data.cars)
 	h.rating = int(data.rating)
 	h.creative = data.get("creative",false) if data.schema >= 3 else false

@@ -55,6 +55,10 @@ var clear_button: Button
 var rent_caption: Label
 var property_terms: Label
 var property_traveler_button: Button
+var work_order_panel: VBoxContainer
+var work_order_label: Label
+var manage_repair_button: Button
+var inspect_technician_button: Button
 var buyback_button: Button
 var buyback_dialog: ConfirmationDialog
 var buyback_unit := -1
@@ -68,6 +72,14 @@ var traveler_details: Label
 var crew_label: Label
 var crew_down: Button
 var crew_up: Button
+var maintenance_section: VBoxContainer
+var maintenance_status: Label
+var technician_up: Button
+var technician_down: Button
+var work_order_row: HBoxContainer
+var work_order_picker: OptionButton
+var work_order_button: Button
+var listed_work_orders := {}
 var power_label: Label
 var power_button: Button
 var statement_title: Label
@@ -118,6 +130,7 @@ var estimate: Label
 var estimate_note: Label
 var scenario_button: Button
 var condo_scenario_button: Button
+var service_scenario_button: Button
 var fit_out_options: VBoxContainer
 
 func _ready():
@@ -208,25 +221,9 @@ func _ready():
 	tabs.add_theme_stylebox_override("tab_unselected", ui.skin(Color("#23363c"),UI.LINE,5))
 	v.add_child(tabs)
 	var bay := make_tab(tabs,"Bay")
-	var transit_tab := make_tab(tabs,"Transit")
-	var transit_scroll := ScrollContainer.new()
-	transit_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	transit_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	transit_tab.add_child(transit_scroll)
-	var transit := VBoxContainer.new()
-	transit.add_theme_constant_override("separation",7)
-	transit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	transit_scroll.add_child(transit)
+	var transit := make_tab(tabs,"Transit")
 	var tower := make_tab(tabs,"Tower")
-	var accounts_tab := make_tab(tabs,"Accounts")
-	var accounts_scroll := ScrollContainer.new()
-	accounts_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	accounts_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	accounts_tab.add_child(accounts_scroll)
-	var accounts := VBoxContainer.new()
-	accounts.add_theme_constant_override("separation",7)
-	accounts.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	accounts_scroll.add_child(accounts)
+	var accounts := make_tab(tabs,"Accounts")
 	bay_actions = VBoxContainer.new()
 	plan_details = VBoxContainer.new()
 	bay.add_child(plan_details)
@@ -241,9 +238,20 @@ func _ready():
 	scenario_button.tooltip_text = "Start with a working tower and a hotel that needs an evening lift"
 	condo_scenario_button = ui.button(plan_details,"Play Open house…",open_condo_scenario)
 	condo_scenario_button.tooltip_text = "Prepare a fifth-floor home for a buyer's viewing"
+	service_scenario_button = ui.button(plan_details,"Play Service call…",open_service_scenario)
+	service_scenario_button.tooltip_text = "Restore a mechanical fault in an occupied office"
 	bay.add_child(bay_actions)
 	bay_actions.add_theme_constant_override("separation",10)
 	bay = bay_actions
+	work_order_panel = VBoxContainer.new()
+	work_order_panel.add_theme_constant_override("separation",6)
+	bay.add_child(work_order_panel)
+	ui.label(work_order_panel,"Work order",17,UI.MINT)
+	work_order_label = ui.label(work_order_panel,"",16)
+	work_order_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	manage_repair_button = ui.button(work_order_panel,"Manage repair crew",manage_repair_crew)
+	inspect_technician_button = ui.button(work_order_panel,"Inspect technician",inspect_technician)
+	ui.rule(work_order_panel)
 	fit_out_options = VBoxContainer.new()
 	bay.add_child(fit_out_options)
 	ui.label(fit_out_options,"Build in the selected bay",16,UI.MINT)
@@ -302,7 +310,7 @@ func _ready():
 	bank_access = OptionButton.new()
 	bank_access.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	for access: String in house.transport.BANK_ACCESS: bank_access.add_item(access)
-	bank_access.tooltip_text = "Public cars take everyone. Staff-only cars carry housekeeping crews."
+	bank_access.tooltip_text = "Public cars take everyone. Staff-only cars carry housekeepers and repair technicians."
 	bank_access_row.add_child(bank_access)
 	bank_access.item_selected.connect(change_bank_access)
 	stop_button = ui.button(transit,"",change_stop)
@@ -327,6 +335,24 @@ func _ready():
 	power_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	power_button = ui.button(tower,"Expand electrical service  $2,400",upgrade_power)
 	power_button.tooltip_text = "Add 100 kW of capacity for $85 per operating day"
+	maintenance_section = VBoxContainer.new()
+	maintenance_section.add_theme_constant_override("separation",6)
+	tower.add_child(maintenance_section)
+	maintenance_status = ui.label(maintenance_section,"",16,UI.MINT)
+	maintenance_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var technician_row := ui.row(maintenance_section,6)
+	technician_down = ui.button(technician_row,"− Technician",change_technicians.bind(-1))
+	technician_up = ui.button(technician_row,"+ Technician",change_technicians.bind(1))
+	technician_down.tooltip_text = "Remove one technician from the daily shift"
+	technician_up.tooltip_text = "Schedule one repair technician each operating day"
+	work_order_row = ui.row(maintenance_section,6)
+	work_order_picker = OptionButton.new()
+	work_order_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	work_order_picker.fit_to_longest_item = false
+	work_order_picker.tooltip_text = "Open work orders, oldest first"
+	work_order_row.add_child(work_order_picker)
+	work_order_button = ui.button(work_order_row,"Show bay",show_work_order)
+	work_order_button.tooltip_text = "Focus this work order in the tower and inspect its progress"
 	ui.button(tower,"New tower…",choose_site)
 	site_picker = SitePicker.new()
 	add_child(site_picker)
@@ -397,10 +423,14 @@ func _ready():
 	Engine.max_fps = 60
 
 func make_tab(tabs: TabContainer, caption: String) -> VBoxContainer:
+	var scroll := ScrollContainer.new()
+	scroll.name = caption
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	tabs.add_child(scroll)
 	var contents := VBoxContainer.new()
-	contents.name = caption
-	contents.add_theme_constant_override("separation",10)
-	tabs.add_child(contents)
+	contents.add_theme_constant_override("separation",7)
+	contents.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(contents)
 	return contents
 
 func take_photo():
@@ -507,6 +537,10 @@ func open_condo_scenario():
 	construction.close_palette()
 	site_picker.present_scenario(house.site_id,"open_house")
 
+func open_service_scenario():
+	construction.close_palette()
+	site_picker.present_scenario(house.site_id,"service_call")
+
 func new_site(site_id: String):
 	var next := House.new(site_id)
 	var mode: String = site_picker.mode_id()
@@ -522,6 +556,9 @@ func new_site(site_id: String):
 		pick(house.layout.room_at(house,House.NightShift.HOTEL_FLOOR,House.NightShift.HOTEL_COLUMN))
 	elif mode == "open_house":
 		pick(house.layout.anchor(House.OpenHouse.CONDO_FLOOR,House.OpenHouse.CONDO_COLUMN))
+	elif mode == "service_call":
+		pick(house.layout.anchor(House.ServiceCall.OFFICE_FLOOR,House.ServiceCall.OFFICE_COLUMN))
+		focus_camera()
 	if not house.layout.street_ready(house): construction.choose("Lobby")
 	refresh()
 
@@ -529,6 +566,11 @@ func replace_house(next, reframe: bool):
 	var previous_floor := Plan.floor_of(selected)
 	var previous_col: int = house.layout.column_of(selected)
 	house = next
+	listed_work_orders.clear()
+	work_order_picker.clear()
+	for tab in inspector_tabs.get_tab_count():
+		var scroll := inspector_tabs.get_tab_control(tab) as ScrollContainer
+		scroll.scroll_vertical = 0
 	if reframe: selected_bank_column = Plan.DEFAULT_COLUMN
 	paused = false
 	skip_phase = -1
@@ -564,6 +606,34 @@ func inspect_next_traveler():
 func inspect_traveler(person: int):
 	board.watched_person = person
 	inspector_tabs.current_tab = 1
+	refresh()
+	inspector_tabs.get_tab_control(1).call_deferred("ensure_control_visible",traveler_details)
+
+func manage_repair_crew():
+	inspector_tabs.current_tab = 2
+	if house.maintenance.orders.has(selected):
+		var index := work_order_picker.get_item_index(selected)
+		if index >= 0: work_order_picker.select(index)
+	inspector_tabs.get_tab_control(2).call_deferred("ensure_control_visible",maintenance_section)
+
+func show_work_order():
+	var unit := work_order_picker.get_selected_id()
+	if not house.maintenance.orders.has(unit): return
+	construction.close_palette()
+	inspector_tabs.current_tab = 0
+	pick(unit)
+	focus_camera()
+	inspector_tabs.get_tab_control(0).call_deferred("ensure_control_visible",work_order_label)
+
+func inspect_technician():
+	if house.phase < 0: return
+	var person: int = house.maintenance.technician_for(selected)
+	if person >= 0: inspect_traveler(person)
+
+func change_technicians(amount: int):
+	if house.set_technicians(house.maintenance.crew+amount):
+		note = "Repair shift updated. Daily payroll is "+money(house.maintenance.crew*house.maintenance.WAGE)+"."
+		sound.feedback(&"confirm")
 	refresh()
 
 func inspect_condo_traveler():
@@ -607,6 +677,7 @@ func refresh():
 	if not power.is_empty(): info += "\n"+power
 	unit_data.text = info
 	fit_out_options.visible = kind == "Empty"
+	update_maintenance(planning)
 	for key: String in room_buttons:
 		room_buttons[key].text = key if house.creative else "%s  $%d" % [key,House.ROOMS[key][0]]
 		var col: int = house.layout.column_of(selected)
@@ -685,6 +756,30 @@ func refresh():
 	if is_instance_valid(construction):
 		construction.refresh()
 		update_plan_details(construction.panel.visible,construction.preview)
+
+func update_maintenance(planning: bool):
+	var maintenance = house.maintenance
+	var state: String = maintenance.state(selected)
+	work_order_panel.visible = not state.is_empty()
+	if work_order_panel.visible:
+		work_order_label.text = maintenance.status(house,selected)
+		inspect_technician_button.disabled = planning or maintenance.technician_for(selected)<0
+		inspect_technician_button.tooltip_text = "Follow the technician assigned to this bay" if not inspect_technician_button.disabled else "A technician can be inspected once assigned during an operating day"
+	if inspector_tabs.current_tab != 2: return
+	var count: int = maintenance.crew
+	var staff := "1 technician" if count==1 else "%d technicians" % count
+	maintenance_status.text = "Repair crew   ·   %s\n%s each per day   ·   %s payroll\n%s" % [
+		staff,money(maintenance.WAGE),money(count*maintenance.WAGE),maintenance.summary(house)]
+	technician_down.disabled = not planning or count<=0
+	technician_up.disabled = not planning or count>=maintenance.MAX_CREW
+	work_order_row.visible = not maintenance.orders.is_empty()
+	if listed_work_orders == maintenance.orders: return
+	var previous := work_order_picker.get_selected_id()
+	listed_work_orders = maintenance.orders.duplicate()
+	work_order_picker.clear()
+	for unit: int in maintenance.ordered_units():
+		work_order_picker.add_item("%s   %s" % [house.layout.address(unit),house.rooms[unit]],unit)
+	if listed_work_orders.has(previous): work_order_picker.select(work_order_picker.get_item_index(previous))
 
 func update_bank_controls(level: int, planning: bool):
 	var transport = house.transport
@@ -800,7 +895,7 @@ func change_bank_schedule(period: int):
 func change_bank_access(access: int):
 	var index: int = house.transport.extra_at(selected_bank_column)
 	if index >= 0 and house.transport.set_bank_access(house,index,access):
-		note = "Lift bank at lot %d now carries %s." % [selected_bank_column-Plan.WEST+1,"all riders" if access==0 else "housekeeping staff"]
+		note = "Lift bank at lot %d now carries %s." % [selected_bank_column-Plan.WEST+1,"all riders" if access==0 else "housekeepers and repair technicians"]
 		sound.feedback(&"confirm")
 		board.rebuild()
 	refresh()
@@ -811,6 +906,7 @@ func update_plan_details(active: bool, q: Dictionary):
 	if not active: return
 	scenario_button.visible = not house.layout.street_ready(house)
 	condo_scenario_button.visible = scenario_button.visible
+	service_scenario_button.visible = scenario_button.visible
 	var floors: int = house.floors_built if house.layout.street_ready(house) else 0
 	var width: int = house.layout.right[0]-house.layout.left[0]
 	plan_size.text = "Street frontage   %d / %d tiles\nHeight   %d / %d floors" % [width,Plan.EAST-Plan.WEST,floors,house.floor_limit()]
@@ -843,6 +939,7 @@ func update_accounts():
 		var shops: int = receipt.get("retail_sales",0)
 		var halls: int = receipt.get("ticket_sales",0)
 		var wages: int = receipt.get("housekeeping",0)
+		var repair_wages: int = receipt.get("repair_wages",0)
 		var power: int = receipt.get("utility_upkeep",0)
 		var interest: int = receipt.get("interest",0)
 		var names := PackedStringArray()
@@ -859,13 +956,22 @@ func update_accounts():
 		if receipt.has("condo_closings"):
 			names.append_array(["Condo closings","Owner dues","Condo upkeep"])
 			amounts.append_array([money(receipt.condo_sales),money(receipt.condo_dues),money(-condo_upkeep)])
+		if receipt.has("repair_wages"):
+			names.append("Repair crew wages")
+			amounts.append(money(-repair_wages))
 		names.append_array(["Building & transport","Housekeeping","Electrical service","Interest","Net income"])
-		for amount: int in [-(receipt.upkeep-wages-power-interest-condo_upkeep),-wages,-power,-interest,receipt.net]:
+		for amount: int in [-(receipt.upkeep-wages-power-interest-condo_upkeep-repair_wages),-wages,-power,-interest,receipt.net]:
 			amounts.append(money(amount))
 		statement_names.text = "\n".join(names)
 		statement_values.text = "\n".join(amounts)
 		var lost: int = receipt.get("utility_lost_sales",0)
-		statement_note.text = "Peak power cuts reduced income by %s." % money(lost) if lost else ""
+		var notes := PackedStringArray()
+		if lost: notes.append("Peak power cuts reduced income by %s." % money(lost))
+		if receipt.has("repair_lost_income"):
+			notes.append("Mechanical faults reduced tenant income by %s. Work orders closed  %d   ·   Open at dawn  %d." % [
+				money(receipt.repair_lost_income),receipt.repairs_completed,receipt.repair_backlog])
+			if receipt.repair_misses>0: notes.append("Unreachable repair visits  %d" % receipt.repair_misses)
+		statement_note.text = "\n".join(notes)
 	statement_note.visible = not statement_note.text.is_empty()
 	credit_label.visible = not house.creative
 	credit_actions.visible = not house.creative
@@ -1094,6 +1200,8 @@ func resume_view(view: Dictionary):
 	var choice := int(view_number(view,"speed",1))
 	speed = choice if choice in SPEEDS else 1
 	inspector_tabs.current_tab = clampi(int(view_number(view,"tab",0)),0,inspector_tabs.get_tab_count()-1)
+	if inspector_tabs.current_tab == 1 and board.watched_person >= 0:
+		inspector_tabs.get_tab_control(1).call_deferred("ensure_control_visible",traveler_details)
 	board.focus = Vector2(clampf(view_number(view,"x",board.focus.x),Plan.WEST*Plan.TILE,Plan.EAST*Plan.TILE),
 		clampf(view_number(view,"y",board.focus.y),-2,house.floors_built*board.H+6))
 	board.span = clampf(view_number(view,"span",board.span),7.5,maxf((Plan.EAST-Plan.WEST)*Plan.TILE,house.floors_built*board.H*1.42+12))

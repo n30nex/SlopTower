@@ -2,11 +2,11 @@
 
 SlopTower is an original, free Windows tower-management game. Build an architectural cutaway above a commuter station or a waterfront market. Follow a tenant through the morning lift queue, the office, lunch and the trip home. Tomorrow's rent, sales, hotel bookings and construction budget depend on what happened inside the building today.
 
-**Station House 0.5.0** adds homes you can build, sell, buy back and relist. Prospective buyers tour a real unit and judge its service. Owners commute and pay daily dues. The Windows build script produces `dist/SlopTower-StationHouse-0.5.0-Windows-x64.zip`. [Release notes](releases/station-house-0.5.0.md) · [Public Windows downloads](https://github.com/n30nex/SlopTower/releases)
+**Station House 0.6.0** adds repair technicians and equipment failures. A technician has to reach the affected room and spend 90 minutes there. Tenants receive a credit for the part of their working day spent without ventilation. The Windows build script produces `dist/SlopTower-StationHouse-0.6.0-Windows-x64.zip`. [Release notes](releases/station-house-0.6.0.md) · [Windows downloads](https://github.com/n30nex/SlopTower/releases)
 
-Extract the entire ZIP and open **SlopTower.exe**. The game plays offline. Choose **Play Open house** on the vacant lot to prepare a fifth-floor condo for its 11:45 viewing. Open the street lift stop in **Transit**, follow the buyer, and check the next morning's statement. **Tower → New tower** also offers **The night shift**, a hotel with an evening train arriving twenty minutes after the upper lift stops taking new riders.
+Extract the entire ZIP and open **SlopTower.exe**. The game plays offline. Choose **Play Service call** on the vacant lot. In Office 03A, select **Manage repair crew**, add one technician and open the day. You can follow the technician's journey, watch the repair and see the recovered rent in **Accounts**. Both districts also offer **Open house**, where a condo buyer needs a round trip to floor 5, and **The night shift**, where the last train arrives after the hotel's upper lift closes.
 
-![A prospective buyer tours a fifth-floor home above the Harbour Market hotel](docs/benchmarks/station-house-0.5.0/open-house-viewing.jpg)
+![A technician works on the air handler in Office 03A while Harbour Market tenants arrive](docs/benchmarks/station-house-0.6.0/service-call-working.jpg)
 
 ## Your first tower
 
