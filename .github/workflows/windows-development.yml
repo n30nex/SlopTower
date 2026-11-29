@@ -71,7 +71,7 @@ jobs:
           & $env:TRANSIT_EDITOR --headless --audio-driver Dummy --main-pack (Join-Path $install 'SlopTower.pck') --script (Resolve-Path ./tools/prepare-mixed-close.gd) -- $fixtures
           if ($LASTEXITCODE -ne 0) { throw 'Could not reproduce the occupied save.' }
           $failures = @()
-          foreach ($case in 'vacant-fullscreen','mixed-windowed','mixed-fullscreen') {
+          foreach ($case in 'vacant-fullscreen','mixed-windowed','mixed-fullscreen','mixed-return-windowed') {
             python ./tools/verify-windows-lifecycle.py --game-directory $install --fixture-directory $fixtures --output-directory $evidence --case $case --rendering-driver d3d12
             if ($LASTEXITCODE -ne 0) { $failures += $case }
           }
