@@ -48,7 +48,7 @@ try {
         'verify-maintenance-controls.gd','verify-maintenance-art.gd','verify-lift-timetable.gd',
         'verify-tower-overview.gd','verify-tower-desk.gd','verify-concourse-desk.gd','verify-subgrade-art.gd',
         'verify-playbill-desk.gd','verify-fourth-night.gd','verify-hall-music.gd','verify-city-review-desk.gd','verify-hall-audience.gd',
-        'verify-inspector-art.gd','verify-live-construction.gd','verify-live-build-saves.gd','verify-live-build-highrise.gd'
+        'verify-inspector-art.gd','verify-live-construction.gd','verify-live-build-saves.gd','verify-live-build-highrise.gd','verify-live-worksite.gd'
     )
     foreach ($fixture in $fixtures) {
         Invoke-Check $editor @('--main-pack',$pack,'--script',(Join-Path $PSScriptRoot $fixture)) $fixture

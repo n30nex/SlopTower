@@ -8,6 +8,8 @@ Extract the full ZIP and run **SlopTower.exe**. You can play solo offline and sh
 
 **Build during the rush.** Start **Rush hour**, press **Space** and watch the commuters leave. Choose **Structure** or **Tenants** to extend a deck or place an office while the clock runs. The preview shows exactly what your stroke buys. New rooms open the next morning. Reopen a closed street lift stop to give later passengers a return route. [Operating construction controls and results](releases/station-house-0.11.0.md)
 
+![Building a new office as commuters queue and the clock runs](docs/benchmarks/station-house-0.11.0/live-build-preview.jpg)
+
 **Inspect the tower.** Open **Manage → New tower → Inspection day**, book Office 03A and follow the city inspector into the morning queue. Read the route, service score and grant in Accounts. In **Fourth night**, run a second-floor hall after three actual concerts. Select a production, pay its booking fee and follow the ticket holders to their seats. [Inspection day results](releases/station-house-0.10.0.md) · [Music hall results](releases/station-house-0.9.0.md)
 
 **Station House 0.8.0** adds three buildable basement levels. Excavate under your lot, connect the decks to the lobby, and operate parking garages and rail platforms. Visitors walk through the basement and use the same upstairs transport as your tenants. They pay when they make it back. [Release notes](releases/station-house-0.8.0.md) · [Windows downloads](https://github.com/n30nex/SlopTower/releases)

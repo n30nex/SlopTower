@@ -1,6 +1,8 @@
 # Construction during an operating day
 
 Open **Rush hour** or continue one of your own towers. Press **Space** to open the day. While passengers travel, choose **Structure** or **Tenants**, move the pointer over the cutaway and read the price. Click to place a single frontage or drag across a supported row to quote several whole rooms. Press **Escape** to return to inspection. Pausing lets you place the same work at a precise moment. The clock keeps the speed you chose.
+ 
+[The running tower and its $3,200 construction preview](../docs/benchmarks/station-house-0.11.0/live-build-preview.jpg)
 
 | Change during service | What it does |
 | --- | --- |
@@ -9,7 +11,7 @@ Open **Rush hour** or continue one of your own towers. Press **Space** to open t
 | Open one closed local lift stop | Select **Transport → Street lift** and click the closed stop on the existing shaft. New departures can use it. Passengers already in a car finish their current journey. |
 | Connect two existing storeys with stairs | Select **Transport → Stairs** and click the upper landing. The $450 flight is available to the next departing group. |
 
-Demolition, shaft extensions and bank timetable changes take place at dawn. Planning still supports Undo. The game records successful construction strokes in the order you made them, including multiple purchases made while paused. Save and load during the shift to resume with the rooms, cash, queues and riders you had at that instant. The next statement itemizes construction already paid.
+Demolition, shaft extensions and bank timetable changes take place at dawn. Planning still supports Undo. The game records successful construction strokes in the order you made them, including multiple purchases made while paused. Save and load during the shift to resume with the rooms, cash, queues and riders you had at that instant. The next statement itemizes construction already paid. At room scale, fitting-out bays show a work lamp, trestles and rolled plans. Normal furnishings take their place the morning the room opens.
 
 In a two-bank tower, a city inspector reached an upstairs office on a morning-only lift. The original return had no public route. Reopening an existing street lift landing for $250 while the inspector was riding left the morning trip intact and brought the inspector back at 14:06. The review then awarded the $1,500 grant.
 

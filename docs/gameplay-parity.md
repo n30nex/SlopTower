@@ -46,6 +46,10 @@ In *SimTower*, the player could inspect a person’s destination and stress, sch
 
 *Yoot Tower* gave the player sites with different space constraints, starting capital and demand. The player chose lift stops, operated shops and restaurants, and could inspect individual businesses’ daily gains and losses. Time of day and season changed as the simulation ran. Theater attendance could fall when the same film played too long. [GameSpot, *Yoot Tower* review](https://www.gamespot.com/reviews/yoot-tower-review/1900-2532036/) · [Macs Only!, hands-on review](https://macsonly.com/article/1998/review-of-sega-s-yoot-tower) · [ATPM, *Yoot Tower* review](https://www.atpm.com/5.02/page15.shtml)
 
+## Remaining build and management goals
+
+Today each storey has one connected deck. Independent lift banks already exchange passengers where their public stops overlap. Multi-wing layouts still need separate frontages, a buildable transfer lobby or skybridge, and a way to see the resulting passenger paths and cost. The existing repair crew handles tenant equipment. A building-wide emergency with a response crew, affected rooms and a recoverable outcome is a separate open system. Five ratings and a voluntary city grant are playable. A late-game rating inspection and a tower-top project remain open.
+
 ## Coverage and acceptance tests
 
 | System | Current evidence | Next acceptance test |

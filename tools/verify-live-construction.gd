@@ -204,12 +204,12 @@ func settle() -> bool:
 	var review: Dictionary = h.civic.status(h,review_room)
 	if not check(h.day==2 and h.phase<0 and h.receipt.get("service_construction",-1)==paid and h.cash==original_cash-paid+h.receipt.net and
 		h.service_build_spend==0 and not h.opening_tomorrow.has(room) and h.rooms[room]=="Office" and h.occupancy[room]>0,
-		"Next dawn commissions the office, reconciles all cash and excludes construction from operating income"): return false
+		"Next dawn commissions the office, reconciles all cash and keeps the capital purchase separate from the daily net"): return false
 	if not check(review.state=="passed" and review.visited_at>=0 and review.returned_at>review.visited_at and review.last_grant==1500,
 		"The inspector actually visits the repaired floor and returns, and the city pays its grant"): return false
 	if not check(station.statement_note.text.contains("Construction paid during service") and station.statement_note.text.contains(station.money(paid)),
 		"The settled statement identifies the exact amount already paid"): return false
-	observed["next_dawn"]={"new_occupants":h.occupancy[room],"operating_net":h.receipt.net,"cash":h.cash,
+	observed["next_dawn"]={"new_occupants":h.occupancy[room],"daily_net":h.receipt.net,"net_before_grant":h.receipt.net-review.last_grant,"cash":h.cash,
 		"inspector_arrived":review.visited_at,"inspector_returned":review.returned_at,"city_grant":review.last_grant}
 	key(KEY_B)
 	await process_frame

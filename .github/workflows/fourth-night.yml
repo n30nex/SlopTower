@@ -263,6 +263,15 @@ jobs:
           $output | Write-Output
           $report = $output | Where-Object { "$_" -match '^\{' } | Select-Object -Last 1 | ConvertFrom-Json
           if ($status -ne 0 -or -not $report.passed) { throw 'Visible live construction failed.' }
+          $worksite = (Resolve-Path ./tools/verify-live-worksite.gd).Path
+          $stages = & $env:TRANSIT_EDITOR --verbose --rendering-method forward_plus --rendering-driver d3d12 --audio-driver Dummy --windowed --resolution 1280x720 --main-pack $pack --script $worksite -- "--worksite-capture=$pictures" 2>&1
+          $status = $LASTEXITCODE
+          $stages | Write-Output
+          $report = $stages | Where-Object { "$_" -match '^\{' } | Select-Object -Last 1 | ConvertFrom-Json
+          if ($status -ne 0 -or -not $report.passed) { throw 'The working room or its opening morning did not render correctly.' }
+          foreach ($expected in 'live-build-preview','live-build-room','worksite-fitting','worksite-open') {
+            if (-not (Test-Path -LiteralPath (Join-Path $pictures "$expected.jpg"))) { throw "Missing native frame $expected." }
+          }
           $frames = @(Get-ChildItem -LiteralPath $pictures -Filter '*.jpg' -File)
           if ($frames.Count -lt 2) { throw 'The building preview and completed stroke were not captured.' }
           foreach ($frame in $frames) {

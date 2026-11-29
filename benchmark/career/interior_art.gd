@@ -124,10 +124,14 @@ func mount_group(parent: Node3D, house, first: int, end: int):
 			if section.z < 0: continue
 			var kind: String = house.rooms[section.z]
 			if kind != "Lobby" and not house.ROOMS.has(kind): continue
-			if house.ROOMS.has(kind): serviced_units.append(section.z)
-			var design := feature_x(house,section,f)
 			var center := (section.x+section.y*.5)*Plan.TILE
 			var stretch := minf(1.5,section.y*.25)
+			if house.opening_tomorrow.has(section.z):
+				var fit_out := Transform3D(Basis.from_scale(Vector3(stretch,1,1)),Vector3(center,f*HEIGHT,0))
+				schedule(batch,mesh_for("Fit-out",false),fit_out,0.0)
+				continue
+			if house.ROOMS.has(kind): serviced_units.append(section.z)
+			var design := feature_x(house,section,f)
 			for i in SLOTS.size():
 				var slot: float = SLOTS[i]
 				var x := center+slot*stretch
