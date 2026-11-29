@@ -21,6 +21,7 @@ func travelers(h) -> String:
 	var queues: Array = []
 	for i in sim.queues.size():
 		var q = sim.queues[i]
+		if q==null: continue
 		if not q.ids.is_empty() or q.reserved: queues.append([i,q.ids,q.head,q.reserved])
 	var cars: Array = []
 	for car in sim.cars:
