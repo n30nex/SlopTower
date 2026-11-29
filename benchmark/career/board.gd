@@ -433,11 +433,20 @@ func build_detail(group: Dictionary):
 				box(kit,x+5.69,y+1.21,.78,2.0,.15,1.15,TILE)
 				box(kit,x+5.66,y+1.50,.62,.48,.43,.28,DARK)
 			elif kind=="Music Hall":
-				for index in house.Venues.CAPACITY["Music Hall"]:
+				var capacity: int = house.Venues.CAPACITY["Music Hall"]
+				for row in range(1,capacity/HALL_ROW_SEATS):
+					for side in 2:
+						var inner := hall_seat_position(row*HALL_ROW_SEATS+side)
+						var outer := hall_seat_position(row*HALL_ROW_SEATS+side+HALL_ROW_SEATS-2)
+						var middle := x+(inner.x+outer.x)*.5
+						var width := absf(outer.x-inner.x)+1.02
+						box(kit,middle,y+.12+inner.y*.5,inner.z,width,inner.y,1.02,Color("#9e7b66"))
+						box(kit,middle,y+.14+inner.y,inner.z+.48,width,.06,.07,Color("#e2ba86"))
+				for index in capacity:
 					var chair := hall_seat_position(index)
-					box(kit,x+chair.x,y+chair.y+.52,chair.z,.78,.18,.64,Color("#a76768"))
-					box(kit,x+chair.x,y+chair.y+.77,chair.z+.28,.78,.44,.14,Color("#91545b"))
-					box(kit,x+chair.x,y+.28+chair.y*.5,chair.z,.24,.37+chair.y,.34,DARK)
+					box(kit,x+chair.x,y+chair.y+.51,chair.z,.72,.16,.63,Color("#cb8377"))
+					box(kit,x+chair.x,y+chair.y+.68,chair.z+.27,.62,.26,.13,Color("#bd796e"))
+					box(kit,x+chair.x,y+chair.y+.30,chair.z,.18,.38,.31,STEEL)
 		room_scale = 1
 		room_origin = house.layout.lift_x()
 		if house.layout.lift_installed and f <= house.layout.lift_top:
@@ -636,6 +645,7 @@ func grid_cell(point: Vector2) -> Vector2i:
 	return Vector2i(floori(hit.x/Plan.TILE),floori(hit.y/H))
 
 func carried_item(trip: Array) -> int:
+	if trip[0]==house.civic.person: return Actors.FIELD_FOLIO
 	if house.maintenance.by_person.has(trip[0]): return Actors.TOOL_CASE
 	if span>38.0: return Actors.EMPTY_HANDS
 	var person: int = trip[0]
@@ -654,6 +664,7 @@ func actor(id: int, action: int, pos: Vector3, yaw: float, can_pick:=true, carry
 	var basis := Basis(Vector3.UP,yaw).scaled(Vector3(1,height,1))
 	var transform := Transform3D(basis,pos)
 	var coat: Color = Actors.SERVICE_COAT if carry==Actors.TOOL_CASE or action==Actors.REPAIR else SHIRTS[id%SHIRTS.size()]
+	if carry==Actors.FIELD_FOLIO: coat = Actors.INSPECTOR_COAT
 	var pose := actors.pose_color(id,action,coat,carry)
 	people.multimesh.set_instance_transform(actor_count,transform)
 	people.multimesh.set_instance_custom_data(actor_count,pose)
@@ -833,6 +844,10 @@ func redraw_traffic(alpha := 1.0, motion_time := 0.0):
 				var spot := technician_spot(trip[0],unit,state==sim.WALK_OUT and unit!=0)
 				room_x = spot.x
 				room_z = spot.z
+			elif trip[0]==house.civic.person:
+				var spot := inspector_spot(unit)
+				room_x = spot.x
+				room_z = spot.z
 			var bank: int = sim.bank_for[id]
 			var boarding_x := landing_x(bank) if bank >= 0 else room_x
 			if sim.origin[id] == sim.destination[id]:
@@ -913,6 +928,12 @@ func redraw_traffic(alpha := 1.0, motion_time := 0.0):
 	for p in located.size():
 		if house.phase >= 0 and not house.concourse.on_surface(p): continue
 		var unit := located[p]
+		if unit>=0 and house.phase>=0 and p==house.civic.person:
+			var level := Plan.floor_of(unit)
+			if level>=visible_low and level<=visible_high and (unit!=0 or p==watched_person):
+				var checking: bool = unit!=0 and house.civic.live.get("stage","")=="onsite"
+				actor(p,Actors.REVIEW if checking else Actors.IDLE,inspector_spot(unit),-.30,true,Actors.FIELD_FOLIO)
+			continue
 		if unit>=0 and house.phase>=0 and house.maintenance.by_person.has(p):
 			var level := Plan.floor_of(unit)
 			if level>=visible_low and level<=visible_high: draw_technician(p,unit)
@@ -1044,6 +1065,10 @@ func redraw_traffic(alpha := 1.0, motion_time := 0.0):
 	person_ring.visible = house.phase >= 0 and visible_people.has(watched_person)
 	if person_ring.visible:
 		person_ring.position = watched_foot+Vector3.UP*.06
+
+func inspector_spot(unit: int) -> Vector3:
+	var offset := minf(1.45,house.layout.width(unit)*Plan.TILE*.18)
+	return Vector3(house.layout.center(unit)+offset,Plan.floor_of(unit)*H+.16,1.48 if unit==0 else 2.18)
 
 func technician_spot(person: int, unit: int, at_cabinet: bool) -> Vector3:
 	if unit==0:

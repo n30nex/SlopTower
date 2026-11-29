@@ -44,6 +44,7 @@ func operate(h: House, unit: int, witness := false) -> Dictionary:
 	var inbound:=false
 	var onsite:=false
 	var physical_return:=false
+	var used_stairs:=false
 	var restored_states:={}
 	var mirror
 	for interval in 10000:
@@ -53,6 +54,7 @@ func operate(h: House, unit: int, witness := false) -> Dictionary:
 		var status:=h.civic.status(h,unit)
 		var trip:=h.tenant_query.active_trip(h,id)
 		if trip>=0 and h.sim.state[trip] in [h.sim.RIDING,h.sim.STAIRS,h.sim.ESCALATOR]:
+			if h.sim.state[trip]==h.sim.STAIRS: used_stairs=true
 			var itinerary: Array=h.trips[trip]
 			expect(itinerary[0]==id and h.sim.access[trip]==h.Transit.PUBLIC_ROUTE,"The filed trip belongs to the public dispatcher and actual inspector")
 			if itinerary[1]==0 and itinerary[2]==unit: outbound=true
@@ -85,7 +87,7 @@ func operate(h: House, unit: int, witness := false) -> Dictionary:
 	var dawn=copy(h)
 	expect(dawn!=null and dawn.civic.status(dawn,unit)==h.civic.status(h,unit) and dawn.receipt==ledger,"Planning reload preserves the filed appointment, reasons, actual grant and remaining eligibility")
 	return {"code":filed.code,"score":filed.score,"visited_at":filed.visited_at,"returned_at":filed.returned_at,
-		"wait_s":filed.wait_s,"grant":filed.grant,"net":ledger.net}
+		"wait_s":filed.wait_s,"grant":filed.grant,"net":ledger.net,"stairs_used":used_stairs,"evidence":filed.evidence}
 
 func compare(id: String):
 	var closed:=site(id,false)
@@ -143,6 +145,41 @@ func limits():
 	var no_sample:=operate(quiet,target)
 	expect(no_sample.get("code")=="no_sample" and no_sample.score==-1,"A Saturday office with no attending workers cannot earn a grant from invented service data")
 	results["service"]={"morning_only":stranded,"staff_only":restricted,"fault":fault,"empty_shift":no_sample}
+
+func public_stairs():
+	var h:=site("interchange",false)
+	var unit:=h.layout.anchor(2,-4)
+	expect(h.add_stair(2) and h.civic.book(h,unit),"The same disconnected upper office can instead gain a paid public stair")
+	var result:=operate(h,unit)
+	expect(result.get("code")=="approved" and result.get("stairs_used",false) and result.grant==Inspection.GRANT,
+		"The ordinary public stair carries the booked visitor to a grant-eligible inspection")
+	results["public_stairs"]=result
+
+func tenant_supply():
+	var unpowered:=House.new()
+	unpowered.cash=85000
+	unpowered.rating=3
+	expect(unpowered.add_floor() and unpowered.toggle_stop(3) and unpowered.add_car(),"The service comparison builds an accessible fourth floor with public capacity")
+	for unit: int in [2,3,4,5]:
+		if unpowered.rooms[unit]!="Empty": unpowered.demolish(unit)
+		expect(unpowered.build_unit(unit,"Music Hall"),"The real lower floors draw their installed performance loads")
+	var tenant:=unpowered.layout.anchor(3,-4)
+	expect(unpowered.build_unit(tenant,"Office") and unpowered.set_rent(tenant,2),"A paying upper office requests premium service")
+	var upgraded=copy(unpowered)
+	if upgraded==null:
+		expect(false,"The physical comparison layout must survive a planning save")
+		return
+	expect(upgraded.utilities.upgrade(upgraded),"The matched office can receive a real metered electrical upgrade")
+	unpowered.civic.book(unpowered,tenant)
+	upgraded.civic.book(upgraded,tenant)
+	var short:=operate(unpowered,tenant)
+	var supplied:=operate(upgraded,tenant)
+	expect(short.get("code")=="condition" and short.score<Inspection.MIN_SCORE and short.returned_at>=0 and
+		short.evidence.begins_with("Electrical supply") and short.grant==0,
+		"A completed physical visit can be denied for the recorded electrical condition of a premium tenant")
+	expect(supplied.get("code")=="approved" and supplied.score>short.score and supplied.grant==Inspection.GRANT,
+		"Keeping the route, bill, lease and workforce identical while funding power resolves the condition review")
+	results["supply"]={"short":short,"upgraded":supplied}
 
 func heavy_traffic():
 	var h:=House.new()
@@ -208,6 +245,8 @@ func run() -> Array[String]:
 	compare("interchange")
 	compare("waterfront")
 	limits()
+	public_stairs()
+	tenant_supply()
 	heavy_traffic()
 	booking_and_validation()
 	return errors
