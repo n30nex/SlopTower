@@ -2,13 +2,17 @@
 
 SlopTower is an original, free Windows tower-management game. Build an architectural cutaway above a commuter station or a waterfront market. Follow a tenant through the morning lift queue, the office, lunch and the trip home. Tomorrow's rent, sales, hotel bookings and construction budget depend on what happened inside the building today.
 
-**Inspection day · Windows playtest 0.10.0** brings a city inspector into the morning crowd. In **Tower → New tower**, choose **Inspection day** and book Office 03A. Follow the inspector from the street, change the public route at dawn, and see the result in Accounts. Reopening one $250 stop can make the difference between a denied visit and a $1,500 grant. [Download the Windows playtest](https://github.com/n30nex/SlopTower/releases/tag/station-house-v0.10.0-playtest.1) · [Inspection day results](releases/station-house-0.10.0.md) · [Hardware-tested 0.7 Windows release](https://github.com/n30nex/SlopTower/releases/tag/station-house-v0.7.0)
+**[Download Live Construction for Windows x64](https://github.com/n30nex/SlopTower/releases/download/station-house-v0.11.0-playtest.1/SlopTower-StationHouse-0.11.0-Playtest-1-Windows-x64.zip)** · [Hardware-tested 0.7 download](https://github.com/n30nex/SlopTower/releases/download/station-house-v0.7.0/SlopTower-StationHouse-0.7.0-Windows-x64.zip)
 
-**Fourth night** puts you in charge of a music hall after three attended evenings. In **Tower → New tower**, choose **Fourth night**. Compare the offered shows and booking fees in the second-floor hall, follow the concertgoers, and read the paid attendance at dawn. Each production has its own stage lighting and original score. [Concert controls and results](releases/station-house-0.9.0.md)
+Extract the full ZIP and run **SlopTower.exe**. You can play solo offline and share your tower by sending its save file.
+
+**Build during the rush.** Start **Rush hour**, press **Space** and watch the commuters leave. Choose **Structure** or **Tenants** to extend a deck or place an office while the clock runs. The preview shows exactly what your stroke buys. New rooms open the next morning. Reopen a closed street lift stop to give later passengers a return route. [Operating construction controls and results](releases/station-house-0.11.0.md)
+
+**Inspect the tower.** Open **Manage → New tower → Inspection day**, book Office 03A and follow the city inspector into the morning queue. Read the route, service score and grant in Accounts. In **Fourth night**, run a second-floor hall after three actual concerts. Select a production, pay its booking fee and follow the ticket holders to their seats. [Inspection day results](releases/station-house-0.10.0.md) · [Music hall results](releases/station-house-0.9.0.md)
 
 **Station House 0.8.0** adds three buildable basement levels. Excavate under your lot, connect the decks to the lobby, and operate parking garages and rail platforms. Visitors walk through the basement and use the same upstairs transport as your tenants. They pay when they make it back. [Release notes](releases/station-house-0.8.0.md) · [Windows downloads](https://github.com/n30nex/SlopTower/releases)
 
-Extract the whole ZIP and open **SlopTower.exe** to play offline. Choose **Transit exchange** on the vacant lot. The garage and train station beneath the offices share a closed passage on B1. Open one day with it closed, then try the same morning with it open. Follow a visitor from their arrival to the office and back. Accounts shows how many completed the round trip and what they paid.
+Choose **Transit exchange** on the vacant lot. The garage and train station beneath the offices share a closed passage on B1. Open one day with it closed, then try the same morning with it open. Follow a visitor from their arrival to the office and back. Accounts shows how many completed the round trip and what they paid.
 
 ![The underground exchange beneath the occupied tower](docs/benchmarks/station-house-0.8.0/transit-exchange.jpg)
 
@@ -23,7 +27,7 @@ Try **Rush hour** to run the upstairs tower desk. Office 05A’s employees chang
 
 | Action | Control |
 | --- | --- |
-| Build and inspect | Choose a tool from the shelf. Left click or drag to place. B opens Structure. Esc returns to Inspect. Ctrl+Z undoes the last construction stroke. |
+| Build and inspect | Choose a tool from the shelf. Left click or drag to place. B opens Structure during planning or service. Esc returns to Inspect. During planning, Ctrl+Z undoes the last construction stroke. |
 | See the whole tower | M opens the map. Click or drag the viewing frame. Choose Tenant condition, Prices, Hotel readiness or Lift waits to see that information on both views. |
 | Edit an elevator timetable | Open Transit and choose Service map. Select a stop to edit it or an independent bank to set its opening and closing time in 15-minute steps. |
 | Pan and zoom | Middle or right drag, WASD or arrows. Wheel or pinch to zoom at the pointer. |

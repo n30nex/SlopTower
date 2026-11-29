@@ -4,6 +4,10 @@ Closing an office floor’s only lift stop in Station House costs the café cust
 
 Station House 0.7 connects that decision to a particular room and person. Select an employee, follow the camera into their queue, see the bank’s headcount, change its service at dawn and read the next renewal in the room inspector. The player can also sell condos, schedule technicians and resume the tower during a trip.
 
+## Building during service
+
+The construction shelf works while the tower runs or pauses. New rooms, supported deck extensions, public stairs and reopened street lift stops appear immediately. The day's existing passengers keep their car, queue and itinerary. Later passenger groups can use the changed connections, and new tenants open the next morning. In a matched run, a $250 stop purchased while the city inspector was riding recovered a return journey at 14:06. The unchanged tower reported no return route. [Player controls and financial results](../releases/station-house-0.11.0.md) · [Operating construction model checks](../benchmark/career/check_live_building.gd)
+
 ## The tower desk
 
 | Player action | What the game now does | Reproducible check |

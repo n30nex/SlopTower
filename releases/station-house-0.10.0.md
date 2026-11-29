@@ -14,3 +14,5 @@ A morning arrival by 10:00, a return by 15:00 and a tenant score of at least 60 
 **Fourth night** lets you choose between three original stage productions, pay the booking fee, hear the nearby hall and watch admitted concertgoers take their seats. Each hall seats up to 30 people. Repeating the same bill affects the next audience. **Transit exchange** lets you excavate B1–B3, open garages and rail platforms and earn fees when visitors finish their return trips.
 
 The packaged game runs offline. Save slots retain the running clock, construction and travelers. [Fourth night controls and results](station-house-0.9.0.md) · [Transit exchange controls and results](station-house-0.8.0.md)
+
+[Following the inspector](../docs/benchmarks/station-house-0.10.0/review-follow.jpg) · [The inspection report](../docs/benchmarks/station-house-0.10.0/review-passed.jpg) · [The field book](../docs/benchmarks/station-house-0.10.0/inspector-checklist.jpg) · [A concert in progress](../docs/benchmarks/station-house-0.10.0/hall-audience-live.jpg)

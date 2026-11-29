@@ -1,9 +1,19 @@
-SlopTower | Station House 0.10.0
+SlopTower | Station House 0.11.0
 
 Extract the whole ZIP and open SlopTower.exe. Keep SlopTower.pck beside it.
 The game runs offline. You start with a vacant lot beside a commuter station.
 Tower > New tower also offers a waterfront site, furnished starter buildings,
 creative construction and a populated 220-floor example.
+
+Build while the tower operates
+  Press Space to open the day. Use Structure or Tenants to extend a deck
+  or place one or more rooms while the clock runs. Pause for a precise
+  placement. The quote shows the purchase and any supporting floor cost.
+  New tenants open the next morning. To open a closed stop on an existing
+  local lift, choose Transport > Street lift and click that landing. New
+  departures use the connection while earlier riders finish their trips.
+  A new stair flight can also connect two previously operating storeys.
+  Save at any time. Accounts itemizes purchases already paid that day.
 
 Try Inspection day
   In Tower > New tower, choose Inspection day and book the review for Office
@@ -108,12 +118,12 @@ Elevator banks
   Shifts can cross midnight. Existing trips finish after the closing time.
 
 Construction controls
-  B                  Open or close Structure during planning
+  B                  Open or close Structure during planning or service
   M                  Open or close the map and diagnostic overlays
   Left click / drag  Place the previewed footprint
   Escape             Cancel the stroke and return to inspection
   Right click        Cancel a stroke or close the palette
-  Ctrl+Z             Undo your last construction stroke before further changes
+  Ctrl+Z             Undo your last planning stroke before further changes
   Room / floor       Clear a tenant or trim an empty edge with nothing above it
   Transport          Remove a flight or shorten a shaft from the chosen floor
 

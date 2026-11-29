@@ -163,7 +163,7 @@ func verify():
 	stroke(Vector2i(3,1),Vector2i(3,1))
 	expect(station.selected==office and station.unit_name.text.contains("Office"),"Inspect mode selects the new room by clicking its frontage")
 	click(station.open_button)
-	expect(h.phase==0 and not builder.panel.visible and builder.toggle.disabled,"Opening the day starts the player-built tower")
+	expect(h.phase==0 and not builder.panel.visible and not builder.toggle.disabled,"Opening the day starts the player-built tower and keeps construction available")
 	while h.phase>=0: h.tick()
 	expect(h.attempted[office]>0 and h.missed[office]==0 and h.receipt.rents>0,"Real tenants use the drawn shaft and pay rent")
 	print(JSON.stringify({"checks":checked,"failures":failures,"passed":failures.is_empty()}))
