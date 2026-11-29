@@ -76,6 +76,8 @@ class NativeWindow:
             "GetClientRect": (w.BOOL, [w.HWND, ctypes.POINTER(w.RECT)]),
             "GetWindowRect": (w.BOOL, [w.HWND, ctypes.POINTER(w.RECT)]),
             "GetWindowLongW": (w.LONG, [w.HWND, ctypes.c_int]),
+            "GetSystemMetrics": (ctypes.c_int, [ctypes.c_int]),
+            "SetWindowPos": (w.BOOL, [w.HWND, w.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, w.UINT]),
             "MonitorFromWindow": (w.HANDLE, [w.HWND, w.DWORD]),
             "GetMonitorInfoW": (w.BOOL, [w.HANDLE, ctypes.POINTER(MonitorInfo)]),
             "PostMessageW": (w.BOOL, [w.HWND, w.UINT, w.WPARAM, w.LPARAM]),
@@ -130,7 +132,30 @@ class NativeWindow:
             return [rect.left, rect.top, rect.right, rect.bottom]
         style = self.api.GetWindowLongW(self.hwnd, -16) & 0xFFFFFFFF
         return {"bounds": edges(frame), "client": [client.right, client.bottom], "monitor": edges(monitor.monitor),
-                "style": style, "maximized": bool(self.api.IsZoomed(self.hwnd))}
+                "work_area": edges(monitor.work), "style": style, "maximized": bool(self.api.IsZoomed(self.hwnd))}
+
+    def desktop(self):
+        metric = self.api.GetSystemMetrics
+        return {"primary_size": [metric(0), metric(1)], "virtual_origin": [metric(76), metric(77)],
+                "virtual_size": [metric(78), metric(79)], "monitors": metric(80), "remote_session": bool(metric(0x1000))}
+
+    def screen_point(self, point):
+        mapped = w.POINT(*point)
+        require(self.api.ClientToScreen(self.hwnd, ctypes.byref(mapped)), "Could not map a client point to the desktop.")
+        return [mapped.x, mapped.y]
+
+    def request_client(self, size, current):
+        self.owns_window()
+        left, top, right, bottom = current["bounds"]
+        work = current["work_area"]
+        width = size[0] + (right - left) - current["client"][0]
+        height = size[1] + (bottom - top) - current["client"][1]
+        # A window may extend off a small service desktop. Keep the footer beside its lower-right edge.
+        x = min(max(left, work[0]), work[2] - width)
+        y = min(max(top, work[1]), work[3] - height)
+        if not self.api.SetWindowPos(self.hwnd, None, x, y, width, height, 0x0014):  # SWP_NOZORDER | SWP_NOACTIVATE
+            raise ctypes.WinError(ctypes.get_last_error())
+        return {"client": list(size), "frame": [x, y, width, height]}
 
     def post(self, message, flags=0, value=0):
         self.owns_window()
@@ -170,6 +195,65 @@ def wait_geometry(window, predicate, message):
         current = window.geometry()
         return current if predicate(current) else None
     return wait_until(get, 12, message)
+
+
+def hud_on_desktop(window, geometry, buttons):
+    work = geometry["work_area"]
+    points = {}
+    for name in ("save", "load"):
+        x, y = buttons[name]
+        points[name] = window.screen_point([round(x * geometry["client"][0]), round(y * geometry["client"][1])])
+    visible = points["save"] != points["load"] and all(work[0] <= x < work[2] and work[1] <= y < work[3] for x, y in points.values())
+    return visible, points
+
+
+def prepare_window(window, trace, buttons, strict_size):
+    reference = [1280, 720]
+    trace["desktop"] = window.desktop()
+    trace["startup_geometry"] = window.geometry()
+    current = wait_geometry(window, lambda g: g["style"] & CAPTION and min(g["client"]) > 0,
+                            "A decorated game window with a positive client area never appeared.")
+    attempts = []
+    trace["size_requests"] = attempts
+    def request(size):
+        nonlocal current
+        before = current
+        visible, _ = hud_on_desktop(window, current, buttons)
+        attempt = {"before": before, "requested_client": list(size)}
+        attempts.append(attempt)
+        if current["client"] != size or not visible:
+            attempt["set_window_pos"] = window.request_client(size, current)
+            end = time.monotonic() + 3
+            while True:
+                current = window.geometry()
+                visible, _ = hud_on_desktop(window, current, buttons)
+                if (current["client"] == size and visible) or time.monotonic() >= end:
+                    break
+                time.sleep(0.12)
+        time.sleep(0.30)
+        current = window.geometry()
+        attempt["after"] = current
+        visible, attempt["hud_screen_points"] = hud_on_desktop(window, current, buttons)
+        return current["client"] == size and visible
+    if request(reference):
+        trace["reference_client"] = True
+        return current
+    # Repeat once using the new non-client dimensions if Windows changed the border for the new display.
+    if request(reference):
+        trace["reference_client"] = True
+        return current
+    require(not strict_size, f"Windows did not grant the required 1280x720 client: {current}.")
+    # At the same 16:9 aspect, Godot scales the 1920x1080 logical HUD to the measured physical viewport.
+    left, top, right, bottom = current["bounds"]
+    work = current["work_area"]
+    border_x = right - left - current["client"][0]
+    border_y = bottom - top - current["client"][1]
+    units = min((work[2] - work[0] - border_x) // 16, (work[3] - work[1] - border_y) // 9, 80)
+    require(units > 0, f"No usable 16:9 game client fits in the measured work area: {current}.")
+    fitted = [16 * units, 9 * units]
+    require(request(fitted), f"Windows could not present the reference or fitted 16:9 HUD with reachable controls: {current}.")
+    trace["reference_client"] = False
+    return current
 
 
 def confirm_gameplay(window, profile, fixture, output, timeout, mixed):
@@ -232,11 +316,13 @@ def run(args, output, trace):
                 window = NativeWindow(game)
                 wait_until(window.find, args.startup_timeout, "No visible, correctly titled game HWND appeared for the launched PID.")
                 trace.update({"pid": game.pid, "hwnd": int(window.hwnd)})
-                original = wait_geometry(window, lambda g: bool(g["style"] & CAPTION) and g["client"] == [1280,720],
-                                         "The game did not enter its requested 1280x720 window.")
+                original = prepare_window(window, trace, read_json(args.fixture_directory / "mixed-inputs.json")["buttons"],
+                                          args.require_reference_size)
                 trace["initial_geometry"] = original
                 trace["loaded_state"] = confirm_gameplay(window, profile, args.fixture_directory, output,
                                                          args.startup_timeout, args.case != "vacant-fullscreen")
+                trace["gameplay_geometry"] = window.geometry()
+                require(trace["gameplay_geometry"]["client"] == original["client"], "The physical client changed while operating the game desk.")
                 returning = args.case in ("mixed-return-windowed", "mixed-maximized-return")
                 maximized = args.case == "mixed-maximized-return"
                 if maximized:
@@ -290,6 +376,7 @@ def main():
     parser.add_argument("--case", required=True, choices=CASES)
     parser.add_argument("--rendering-driver", choices=("vulkan", "d3d12"))
     parser.add_argument("--audio-driver")
+    parser.add_argument("--require-reference-size", action="store_true", help="Require an actual 1280x720 client even on small desktops.")
     parser.add_argument("--startup-timeout", type=float, default=90)
     parser.add_argument("--close-timeout", type=float, default=28)
     parser.add_argument("--settle-seconds", type=float, default=0, help="Let the restored view render for this long before closing.")
