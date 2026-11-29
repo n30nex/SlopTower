@@ -1,7 +1,7 @@
 name: Fourth night Windows playtest
 on:
   push:
-    branches: ['feature/fourth-night']
+    branches: ['feature/fourth-night','release/fourth-night-playtest-1']
   workflow_dispatch:
 permissions:
   contents: read
@@ -103,7 +103,13 @@ jobs:
           $run | Write-Output
           $result = $run | Where-Object { "$_" -match '^\{' } | Select-Object -Last 1 | ConvertFrom-Json
           if ($status -ne 0 -or -not $result.passed) { throw 'The visible hall playthrough failed.' }
-          foreach ($name in 'program-preview','show-on-stage','program-result') {
+          $audience = (Resolve-Path ./tools/verify-hall-audience.gd).Path
+          $witness = & $env:TRANSIT_EDITOR --verbose --rendering-method forward_plus --rendering-driver d3d12 --audio-driver Dummy --windowed --resolution 1280x720 --main-pack $pack --script $audience -- "--audience-capture=$gallery" 2>&1
+          $status = $LASTEXITCODE
+          $witness | Write-Output
+          $observed = $witness | Where-Object { "$_" -match '^\{' } | Select-Object -Last 1 | ConvertFrom-Json
+          if ($status -ne 0 -or -not $observed.passed) { throw 'The visible audience and seating checks failed.' }
+          foreach ($name in 'program-preview','show-on-stage','program-result','hall-audience-live','hall-audience-dawn') {
             $picture = @(Get-ChildItem -LiteralPath $gallery -File | Where-Object { $_.BaseName -eq $name })
             if ($picture.Count -ne 1) { throw "Missing image $name." }
             $base64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($picture[0].FullName))
@@ -122,3 +128,95 @@ jobs:
           path: ${{ runner.temp }}/music-hall-gallery
           if-no-files-found: warn
           retention-days: 14
+  native_window:
+    name: Open, save and close the actual Windows game
+    needs: playtest
+    runs-on: windows-2022
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-godot
+      - uses: actions/download-artifact@v4
+        with:
+          name: Fourth-night-Windows-development
+          path: ${{ runner.temp }}/window-archive
+      - name: Exercise both window modes with an occupied tower
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $files = @(Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP 'window-archive') -Recurse -File -Filter 'SlopTower-StationHouse-0.9.0-Windows-x64.zip')
+          if ($files.Count -ne 1) { throw 'Expected one qualified game.' }
+          $game = Join-Path $env:RUNNER_TEMP 'window-game'
+          Expand-Archive -LiteralPath $files[0].FullName -DestinationPath $game
+          $fixtures = Join-Path $env:RUNNER_TEMP 'logged-basement-tower'
+          $evidence = Join-Path $env:RUNNER_TEMP 'window-evidence'
+          $env:APPDATA = Join-Path $env:RUNNER_TEMP 'fixture-profile'
+          New-Item -ItemType Directory -Path $env:APPDATA,$evidence -Force | Out-Null
+          & $env:TRANSIT_EDITOR --headless --audio-driver Dummy --main-pack (Join-Path $game 'SlopTower.pck') --script (Resolve-Path ./tools/prepare-mixed-close.gd) -- $fixtures
+          if ($LASTEXITCODE -ne 0) { throw 'The occupied fixture failed.' }
+          $failed = @()
+          foreach ($case in 'vacant-fullscreen','mixed-windowed','mixed-fullscreen','mixed-return-windowed') {
+            python ./tools/verify-windows-lifecycle.py --game-directory $game --fixture-directory $fixtures --output-directory $evidence --case $case --rendering-driver d3d12
+            if ($LASTEXITCODE -ne 0) { $failed += $case }
+          }
+          if ($failed.Count) { throw "Native close checks failed: $($failed -join ', ')." }
+      - name: Preserve the native window evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Fourth-night-Windows-window-evidence
+          path: ${{ runner.temp }}/window-evidence
+          if-no-files-found: warn
+          retention-days: 14
+  publish_playtest:
+    name: Publish and verify the Windows playtest
+    if: github.ref == 'refs/heads/release/fourth-night-playtest-1'
+    needs: [playtest, gallery, native_window]
+    runs-on: windows-2022
+    timeout-minutes: 24
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-godot
+      - uses: actions/download-artifact@v4
+        with:
+          name: Fourth-night-Windows-development
+          path: ${{ runner.temp }}/qualified-playtest
+      - name: Publish the tested ZIP and verify a fresh public download
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $drop = Join-Path $env:RUNNER_TEMP 'qualified-playtest'
+          $packages = @(Get-ChildItem -LiteralPath $drop -Recurse -File -Filter 'SlopTower-StationHouse-0.9.0-Windows-x64.zip')
+          $references = @(Get-ChildItem -LiteralPath $drop -Recurse -File -Filter 'station-house-0.9.0-payload.json')
+          if ($packages.Count -ne 1 -or $references.Count -ne 1) { throw 'Missing verified package or reference.' }
+          $zip = $packages[0]
+          $expected = ((Get-Content -LiteralPath "$($zip.FullName).sha256" -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          if ((Get-FileHash -LiteralPath $zip.FullName).Hash.ToLowerInvariant() -ne $expected) { throw 'The qualified ZIP changed.' }
+          $tag = 'station-house-v0.9.0-playtest.1'
+          $name = 'SlopTower-StationHouse-0.9.0-Playtest-1-Windows-x64.zip'
+          $releaseDir = Join-Path $env:RUNNER_TEMP 'public-assets'
+          New-Item -ItemType Directory -Path $releaseDir -Force | Out-Null
+          $upload = Join-Path $releaseDir $name
+          Copy-Item -LiteralPath $zip.FullName -Destination $upload
+          [IO.File]::WriteAllText("$upload.sha256", "$expected  $name" + [Environment]::NewLine)
+          gh release view $tag --repo $env:GITHUB_REPOSITORY --json tagName *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag $upload "$upload.sha256" --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --latest=false --title 'Fourth night – Windows playtest 1' --notes-file releases/fourth-night-playtest-1.md
+            if ($LASTEXITCODE -ne 0) { throw 'Public playtest upload failed.' }
+          }
+          $publishedCommit = gh api "repos/$env:GITHUB_REPOSITORY/commits/$tag" --jq .sha
+          if ($LASTEXITCODE -ne 0 -or $publishedCommit -ne $env:GITHUB_SHA) { throw 'The playtest tag points to another revision.' }
+          $download = Join-Path $env:RUNNER_TEMP 'clean-public-playtest'
+          gh release download $tag --repo $env:GITHUB_REPOSITORY --dir $download
+          if ($LASTEXITCODE -ne 0) { throw 'Could not download the public playtest.' }
+          $received = Join-Path $download $name
+          $posted = ((Get-Content -Raw -LiteralPath "$received.sha256").Trim() -split '\s+')[0]
+          if ($posted -ne $expected -or (Get-FileHash -LiteralPath $received).Hash -ne $expected) { throw 'Public game and tested game differ.' }
+          $install = Join-Path $download 'installed'
+          Expand-Archive -LiteralPath $received -DestinationPath $install
+          ./tools/Test-StationHouseExport.ps1 -Godot $env:TRANSIT_EDITOR -GameDirectory $install -Reference $references[0].FullName
+          Write-Host "Public playtest verified at $publishedCommit, SHA256 $expected."
