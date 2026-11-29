@@ -480,6 +480,8 @@ func apply(h, tool: String, start: Vector2i, end: Vector2i) -> Dictionary:
 			for col in range(a,b,w):
 				h.install_unit(anchor(f,col),tool,w)
 	if h.phase>=0:
-		h.live_build_events.append({"tick":h.elapsed_ticks,"tool":tool,"from":[start.x,start.y],"to":[end.x,end.y],"cost":q.cost})
+		# Horizontal strokes use the pressed storey. A trailing partial room past the boundary creates no extra facility.
+		var endpoint:=clampi(end.x,WEST,EAST-1)
+		h.live_build_events.append({"tick":h.elapsed_ticks,"tool":tool,"from":[start.x,start.y],"to":[endpoint,start.y],"cost":q.cost})
 		if not h.creative: h.service_build_spend+=int(q.cost)
 	return q

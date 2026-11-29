@@ -2,6 +2,8 @@ extends RefCounted
 const House = preload("res://career/station_house.gd")
 const Plan = preload("res://career/floor_plan.gd")
 const MAX_REPLAY_TICKS := 1000000
+# Each operating stroke adds at least a floor tile, room, stair or local stop.
+const MAX_LIVE_STROKES := 2*Plan.LEVELS*(Plan.EAST-Plan.WEST+1)
 
 static func unit_state(h, unit: int) -> Array:
 	return [h.rooms[unit],h.rent[unit],h.occupancy[unit],h.satisfaction[unit],h.findings[unit]]
@@ -10,6 +12,8 @@ static func snapshot(h) -> Dictionary:
 	if h.phase < 0: return planning_snapshot(h)
 	var state := {"schema":6,"dawn":h.dawn_checkpoint.duplicate(true),"elapsed_ticks":h.elapsed_ticks,
 		"phase":h.phase,"clock_minute":h.clock_minute,"night_stage":h.night_stage,"cohort_started":h.cohort_started,"transit_tick":h.sim.now}
+	if not h.live_build_events.is_empty():
+		state["live_build_events"] = h.live_build_events.duplicate(true)
 	state["checksum"] = replay_checksum(state)
 	return state
 
@@ -171,7 +175,32 @@ static func replay_checksum(data: Dictionary) -> String:
 	var plan_text := JSON.stringify(JSON.parse_string(JSON.stringify(data.dawn)))
 	var position := "%d/%d/%d/%d/%d/%d" % [int(data.elapsed_ticks),int(data.phase),int(data.clock_minute),
 		int(data.night_stage),int(data.cohort_started),int(data.transit_tick)]
-	return (plan_text+"\n"+position).sha256_text()
+	var payload := plan_text+"\n"+position
+	if data.has("live_build_events"):
+		var stable_events := JSON.stringify(JSON.parse_string(JSON.stringify(data.live_build_events)))
+		payload += "\nlive-build-v1\n"+stable_events
+	return payload.sha256_text()
+
+static func valid_live_cell(cell) -> bool:
+	return cell is Array and cell.size()==2 and integer(cell[0],Plan.WEST,Plan.EAST-1) and integer(cell[1],0,Plan.LEVELS-1)
+
+static func valid_live_strokes(events, ticks: int) -> bool:
+	if not events is Array or events.is_empty() or events.size()>MAX_LIVE_STROKES: return false
+	var previous_tick := 0
+	for event in events:
+		if not event is Dictionary or event.size()!=5: return false
+		if not integer(event.get("tick"),previous_tick,ticks) or not integer(event.get("cost"),1,2000000000): return false
+		if not event.get("tool") is String or not Plan.live_tool(event.tool): return false
+		if not valid_live_cell(event.get("from")) or not valid_live_cell(event.get("to")): return false
+		if event.from[1]!=event.to[1] or (event.tool in ["Shaft","Stairs"] and event.from!=event.to): return false
+		previous_tick = int(event.tick)
+	return true
+
+static func advance_replay(h, target: int, latest_phase: int) -> bool:
+	while h.elapsed_ticks<target:
+		if h.phase<0 or h.phase>latest_phase: return false
+		h.tick()
+	return h.phase>=0 and h.phase<=latest_phase
 
 static func restore_operating(data: Dictionary):
 	if not data.get("dawn") is Dictionary or not integer(data.dawn.get("schema"),5,5): return null
@@ -181,6 +210,7 @@ static func restore_operating(data: Dictionary):
 	if not integer(data.get("clock_minute"),minute,minute) or not integer(data.get("night_stage"),0,2): return null
 	var maximum_substeps := ceili(House.LEVELS/12.0)*ticks
 	if not data.get("cohort_started") is bool or not integer(data.get("transit_tick"),0,maximum_substeps): return null
+	if data.has("live_build_events") and not valid_live_strokes(data.live_build_events,ticks): return null
 	if not data.get("checksum") is String or data.checksum.length()!=64 or replay_checksum(data)!=data.checksum: return null
 	var h = restore_plan(data.dawn)
 	if h==null: return null
@@ -189,9 +219,16 @@ static func restore_operating(data: Dictionary):
 	h.venues.programs.legacy_day = not data.dawn.has("show_programs")
 	if not h.start_day(): return null
 	h.dawn_checkpoint=data.dawn.duplicate(true)
-	for tick in ticks:
-		if h.phase<0 or h.phase>int(data.phase): return null
-		h.tick()
+	# Apply each stroke after its elapsed tick, before the next one. Multiple
+	# purchases at the same instant retain their geometric and financial order.
+	var phase := int(data.phase)
+	for event: Dictionary in data.get("live_build_events",[]):
+		if not advance_replay(h,int(event.tick),phase): return null
+		var origin := Vector2i(int(event.from[0]),int(event.from[1]))
+		var destination := Vector2i(int(event.to[0]),int(event.to[1]))
+		var purchase: Dictionary = h.layout.apply(h,event.tool,origin,destination)
+		if not purchase.ok or purchase.cost!=event.cost: return null
+	if not advance_replay(h,ticks,phase): return null
 	if h.phase!=int(data.phase) or h.clock_minute!=minute or h.night_stage!=int(data.night_stage): return null
 	if h.cohort_started!=data.cohort_started or h.sim.now!=int(data.transit_tick): return null
 	return h
@@ -226,6 +263,9 @@ static func restore_plan(data):
 		for key in ["day","rents","sales","upkeep","net","quality","unreachable","population"]:
 			if not integer(data.ledger.get(key),-2000000000,2000000000): return null
 			h.receipt[key] = int(data.ledger[key])
+		if data.ledger.has("service_construction"):
+			if not integer(data.ledger.service_construction,1,2000000000): return null
+			h.receipt["service_construction"] = int(data.ledger.service_construction)
 		var condo_keys := ["condo_sales","condo_dues","condo_closings","condo_upkeep"]
 		if condo_keys.any(func(key): return data.ledger.has(key)):
 			for key in condo_keys:
