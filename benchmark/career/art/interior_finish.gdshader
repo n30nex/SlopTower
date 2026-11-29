@@ -4,6 +4,8 @@ uniform float motion_seconds;
 uniform float clock_minutes = 360.0;
 uniform bool music_live = false;
 varying float finish_id;
+varying vec3 lamp_color;
+varying float lamp_energy;
 
 mat2 turn(float a) {
 	float c = cos(a), s = sin(a);
@@ -15,6 +17,18 @@ void vertex() {
 	int joint = int(round(UV.x));
 	finish_id = UV.y;
 	float phase = INSTANCE_CUSTOM.r * 6.2831853;
+	float bill = round(INSTANCE_CUSTOM.b * 4.0);
+	lamp_color = vec3(0.0);
+	lamp_energy = 0.0;
+	if (UV.y > 4.5) {
+		vec3 amber = vec3(1.0,.46,.11);
+		vec3 glass = vec3(.20,.93,.80);
+		vec3 lantern = vec3(1.0,.26,.49);
+		lamp_color = bill < .5 ? amber : (bill < 1.5 ? glass : lantern);
+		float tempo = bill < .5 ? 2.9 : (bill < 1.5 ? 1.1 : 2.1);
+		float wash = .5 + .5*sin(motion_seconds*tempo + phase + VERTEX.x*.68);
+		lamp_energy = music_live && INSTANCE_CUSTOM.g > .5 ? 1.20 + .45*wash : .24;
+	}
 	float angle = 0.0;
 	if (joint == 1) {
 		angle = -clock_minutes * .10471976;
@@ -49,6 +63,10 @@ void fragment() {
 	} else if (finish_id > 1.5 && finish_id < 2.5) {
 		ROUGHNESS = .28;
 		SPECULAR = .48;
+	} else if (finish_id > 4.5) {
+		ALBEDO = lamp_color;
+		EMISSION = lamp_color * lamp_energy;
+		ROUGHNESS = .32;
 	} else if (finish_id > 2.5) {
 		EMISSION = pigment * (finish_id > 3.5 ? .30 : .67);
 		ROUGHNESS = .53;

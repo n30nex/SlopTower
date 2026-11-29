@@ -36,13 +36,20 @@ func set_motion(seconds: float, minutes: float = 360.0):
 	if show_minute == last_show_minute: return
 	last_show_minute = show_minute
 	finish.set_shader_parameter("music_live",show_minute >= 0)
-	if show_minute < 0: return
+	refresh_stages()
+
+func refresh_stages(unit := -1):
+	if station == null: return
 	for batch: MultiMesh in stage_batches:
 		for stage: Dictionary in stage_batches[batch]:
-			var active: bool = station.venues.records.get(stage.unit,{}).get("admitted",0) > 0
-			if active != stage.active:
+			if unit >= 0 and stage.unit != unit: continue
+			var cue: int = station.venues.stage_cue(station,stage.unit)
+			var active := cue >= 0
+			var program: int = cue if active else station.venues.selected_program(stage.unit)
+			if active != stage.active or program != stage.program:
 				stage.active = active
-				batch.set_instance_custom_data(stage.index,Color(stage.seed,float(active),0,1))
+				stage.program = program
+				batch.set_instance_custom_data(stage.index,Color(stage.seed,float(active),program*.25,1))
 
 func release_stage_batch(batch: MultiMesh):
 	stage_batches.erase(batch)
@@ -169,10 +176,13 @@ func mount_group(parent: Node3D, house, first: int, end: int):
 			var unit: int = transforms[i][2]
 			var seed: float = transforms[i][1]
 			var active := false
+			var program := 0
 			if unit >= 0:
-				active = house.venues.records.get(unit,{}).get("admitted",0) > 0
-				stages.append({"unit":unit,"index":i,"seed":seed,"active":active})
-			packed.set_instance_custom_data(i,Color(seed,float(active),0,1))
+				var cue: int = house.venues.stage_cue(house,unit)
+				active = cue >= 0
+				program = cue if active else house.venues.selected_program(unit)
+				stages.append({"unit":unit,"index":i,"seed":seed,"active":active,"program":program})
+			packed.set_instance_custom_data(i,Color(seed,float(active),program*.25,1))
 		var display := MultiMeshInstance3D.new()
 		display.multimesh = packed
 		if not stages.is_empty():

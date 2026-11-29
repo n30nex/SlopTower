@@ -1,9 +1,17 @@
-SlopTower | Station House 0.8.0
+SlopTower | Station House 0.9.0
 
 Extract the whole ZIP and open SlopTower.exe. Keep SlopTower.pck beside it.
 The game runs offline. You start with a vacant lot beside a commuter station.
 Tower > New tower also offers a waterfront site, furnished starter buildings,
 creative construction and a populated 220-floor example.
+
+Try Fourth night
+  Choose Tower > New tower > Career · Fourth night. The second-floor music
+  hall has staged three nights of Switchyard Swing. Select a program in the
+  hall inspector to preview the booking fee and audience before confirming.
+  Tickets cost $27. A change before the day starts credits the previous
+  booking. At 19:00, watch who arrives. The next morning the hall reports
+  actual tickets and receipts. A closed lift stop can cost the whole house.
 
 Try Transit exchange
   The office building has a working garage and train platform on B1. Choose

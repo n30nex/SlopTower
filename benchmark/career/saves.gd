@@ -46,6 +46,8 @@ static func planning_snapshot(h) -> Dictionary:
 	if not basement.is_empty(): saved_plan["basement"] = basement
 	var gate_history: Dictionary = h.concourse.snapshot_history(h)
 	if not gate_history.is_empty(): saved_plan["concourse_history"] = gate_history
+	var playbills: Dictionary = h.venues.programs.snapshot(h)
+	if not playbills.is_empty(): saved_plan["show_programs"] = playbills
 	var maintenance: Dictionary = h.maintenance.snapshot(h)
 	if not maintenance.is_empty(): saved_plan["maintenance"] = maintenance
 	return saved_plan
@@ -179,7 +181,12 @@ static func restore_operating(data: Dictionary):
 	if not data.get("cohort_started") is bool or not integer(data.get("transit_tick"),0,maximum_substeps): return null
 	if not data.get("checksum") is String or data.checksum.length()!=64 or replay_checksum(data)!=data.checksum: return null
 	var h = restore_plan(data.dawn)
-	if h==null or not h.start_day(): return null
+	if h==null: return null
+	# An in-progress show written by an earlier release keeps its original
+	# audience, public journey IDs and evening accounting through that dawn.
+	h.venues.programs.legacy_day = not data.dawn.has("show_programs")
+	if not h.start_day(): return null
+	h.dawn_checkpoint=data.dawn.duplicate(true)
 	for tick in ticks:
 		if h.phase<0 or h.phase>int(data.phase): return null
 		h.tick()
@@ -251,6 +258,13 @@ static func restore_plan(data):
 		if h.receipt.visitor_sales + h.receipt.retail_sales + h.receipt.ticket_sales > h.receipt.sales: return null
 		if h.receipt.retail_sales > h.receipt.shop_visits*House.Venues.PRICE.Shop or h.receipt.ticket_sales > h.receipt.show_attendance*House.Venues.PRICE["Music Hall"]: return null
 		if not read_concourse_receipt(h.receipt,data.ledger): return null
+		var show_keys:=["show_programs_staged","show_stayed_home","show_booking_prepaid"]
+		if show_keys.any(func(key): return data.ledger.has(key)):
+			for key: String in show_keys:
+				if not integer(data.ledger.get(key),0,2000000000): return null
+				h.receipt[key]=int(data.ledger[key])
+			var district:=House.Venues.demand(h.site_id,int(h.receipt.day),"Music Hall")
+			if h.receipt.show_programs_staged>h.receipt.show_attendance or h.receipt.show_stayed_home+h.receipt.show_attendance>district: return null
 	h.floors_built = int(data.floors)
 	if data.schema >= 4:
 		if not read_plan(h,data.get("floor_plan")): return null
@@ -311,6 +325,7 @@ static func restore_plan(data):
 			if not integer(service.dirty[unit],0,remaining): return null
 			h.operations.dirty[unit] = int(service.dirty[unit])
 	if not h.concourse.restore_history(h,data.get("concourse_history",{})): return null
+	if not h.venues.programs.restore(h,data.get("show_programs",{})): return null
 	h.sim = h.make_transit([])
 	h.summary = "Ready to plan day %d." % h.day
 	return h

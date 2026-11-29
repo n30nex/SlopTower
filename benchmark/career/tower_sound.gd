@@ -25,6 +25,10 @@ const UI_POOL := Vector2i(0,2)
 const LIFT_POOL := Vector2i(2,6)
 const WORK_POOL := Vector2i(6,8)
 const BELOW_STREET_POOL := Vector2i(8,10)
+const HALL_SCORES := [preload("res://career/audio/switchyard-swing.wav"),
+	preload("res://career/audio/glasshouse-strings.wav"),preload("res://career/audio/lantern-revue.wav")]
+const HALL_CUES := [&"switchyard_swing",&"glasshouse_strings",&"lantern_revue"]
+const HALL_INTERVAL := 7.0
 const VOICE_POOLS := {&"arrival":LIFT_POOL,&"doors":LIFT_POOL,&"repair":WORK_POOL,&"restart":WORK_POOL,
 	&"rail":BELOW_STREET_POOL,&"gate":BELOW_STREET_POOL}
 const FX_VOICES := 10
@@ -41,6 +45,13 @@ var _voices: Array[AudioStreamPlayer2D] = []
 var _day := AudioStreamPlayer.new()
 var _night := AudioStreamPlayer.new()
 var _motor := AudioStreamPlayer2D.new()
+var _hall_voice := AudioStreamPlayer2D.new()
+var _hall_unit := -1
+var _hall_heard := {}
+var _hall_rest := 0.0
+var _hall_house := 0
+var _hall_day := -1
+var _hall_site := ""
 var _focus := Vector2.ZERO
 var _span := 26.0
 var _mix_time := 0.0
@@ -79,6 +90,7 @@ func _ready() -> void:
 		_voices.append(voice)
 	_setup_spatial(_motor)
 	_motor.stream = MOTOR
+	_setup_spatial(_hall_voice)
 	for bed: AudioStreamPlayer in [_day,_night]:
 		bed.bus = MIX_BUS
 		bed.volume_db = -80.0
@@ -110,6 +122,7 @@ func _apply_output() -> void:
 	AudioServer.set_bus_mute(_bus,muted or volume <= 0.0)
 	if muted or volume <= 0.0:
 		for voice in _voices: voice.stop()
+		_stop_hall()
 		_motor.stop()
 		_day.stop()
 		_night.stop()
@@ -148,7 +161,7 @@ func _exit_tree() -> void:
 	for voice in _voices:
 		voice.stop()
 		voice.stream = null
-	for loop_player in [_day,_night,_motor]:
+	for loop_player in [_day,_night,_motor,_hall_voice]:
 		loop_player.stop()
 		loop_player.stream = null
 
@@ -199,6 +212,7 @@ func follow(house, board, delta: float, paused: bool, skipping: bool) -> void:
 	_mix_time += delta
 	if _mix_time < MIX_INTERVAL: return
 	var dt := minf(_mix_time,0.25)
+	_listen_for_hall(house,board.H,_mix_time,paused,skipping)
 	_mix_time = 0.0
 	var darkness := clampf(float(board.lighting.night),0.0,1.0)
 	var room_level := 0.26 if house.floors_built > 0 else 0.14
@@ -212,6 +226,62 @@ func follow(house, board, delta: float, paused: bool, skipping: bool) -> void:
 	_mix_loop(_day,_day_gain)
 	_mix_loop(_night,_night_gain)
 	_mix_loop(_motor,_motor_gain)
+
+func _stop_hall():
+	if _hall_unit<0: return
+	_hall_voice.stop()
+	_hall_voice.stream_paused = false
+	_hall_voice.stream = null
+	_hall_unit = -1
+
+func _listen_for_hall(house, floor_height: float, elapsed: float, paused: bool, skipping: bool):
+	var instance: int = house.get_instance_id()
+	if _hall_house!=instance or _hall_day!=house.day:
+		_stop_hall()
+		# Reloading the same operating evening must not retrigger a phrase already heard.
+		if house.phase<0 or _hall_day!=house.day or _hall_site!=house.site_id:
+			_hall_heard.clear()
+			_hall_rest = 0.0
+		_hall_house = instance
+		_hall_day = house.day
+		_hall_site = house.site_id
+	if skipping or house.phase!=4 or not house.venues.has_show:
+		_stop_hall()
+		return
+	if paused:
+		if _hall_unit>=0: _hall_voice.stream_paused = true
+		return
+	_hall_rest = maxf(0.0,_hall_rest-elapsed)
+	var hall := -1
+	var program := -1
+	var nearest := INF
+	var source := Vector2.ZERO
+	for unit: int in house.venues.show_halls:
+		var point := Vector2(house.layout.center(unit),(house.layout.floor_of(unit)+0.5)*floor_height)
+		var distance := _focus.distance_squared_to(point)
+		if distance>=nearest or _proximity(point)<0.08: continue
+		var cue: int = house.venues.stage_cue(house,unit)
+		if cue<0 or cue>=HALL_SCORES.size(): continue
+		nearest = distance
+		hall = unit
+		program = cue
+		source = point
+	if hall!=_hall_unit: _stop_hall()
+	if hall<0: return
+	_hall_voice.position = _screen_point(source)
+	_hall_voice.volume_db = linear_to_db(0.64*_proximity(source))
+	if _hall_unit==hall:
+		if _hall_voice.stream_paused: _hall_voice.stream_paused = false
+		if not _hall_voice.playing: _stop_hall()
+		return
+	var performance := Vector2i(hall,program)
+	if _hall_heard.has(performance) or _hall_rest>0.0: return
+	_hall_unit = hall
+	_hall_heard[performance] = true
+	_hall_rest = HALL_INTERVAL
+	_hall_voice.stream = HALL_SCORES[program]
+	_hall_voice.play()
+	cue_played.emit(HALL_CUES[program],source)
 
 func _listen_for_concourse(house, floor_height: float, audible: bool):
 	var traffic = house.concourse
