@@ -827,14 +827,17 @@ func refresh():
 	calendar.tooltip_text = "Day %d · %s" % [date_number,house.activity()]
 	unit_name.text = "%s   ·   %s" % [kind,house.layout.address(selected)] if has_lobby else "Vacant lot"
 	var info: String = house.findings[selected]
-	var program: Dictionary = hall_program.refresh(house,selected if selected_basement.y >= 0 else -1)
-	if kind in ["Office","Apartment","Hotel"]:
+	var fitting: bool = house.opening_tomorrow.has(selected)
+	var program: Dictionary = hall_program.refresh(house,selected if selected_basement.y >= 0 and not fitting else -1)
+	if fitting:
+		info = "Fitting out · Opens Day %d\nService starts with the next operating day." % (house.day+1)
+	elif kind in ["Office","Apartment","Hotel"]:
 		var daily_rate := roundi(House.ROOMS[kind][2] * House.RATE[house.rent[selected]])
 		info = "%d / %d occupied   ·   %d%% satisfied\n$%d per tenant per day\n%s" % [house.occupancy[selected],House.ROOMS[kind][1],house.satisfaction[selected],daily_rate,info]
 		if kind == "Hotel": info += "\n"+house.hotel_status(selected)
 	elif kind == "Condo": info = house.condos.status(house,selected)
 	elif not has_lobby: info = "Drag along the street grid to place your lobby. Its width and position are yours to choose."
-	elif kind == "Empty": info = "Open floor. Use Build to choose the exact footprint, or fit a tenant here."
+	elif kind == "Empty": info = "Open floor. Use Tenants on the build shelf to place a room."
 	elif kind == "Lobby": info = "Street entrance and transit interchange."
 	elif kind == "Music Hall" and not program.is_empty():
 		info = "%d seats · %s admission\nDoors %02d:%02d · closes %02d:%02d" % [program.capacity,money(program.ticket_price),House.Venues.DOORS/60,House.Venues.DOORS%60,House.Venues.ENCORE_END/60,House.Venues.ENCORE_END%60]
@@ -846,7 +849,7 @@ func refresh():
 	tenant_query.refresh(house,selected)
 	city_review.refresh(house,selected if selected_basement.y>=0 else -1)
 	if inspector_tabs.current_tab==2: city_desk.refresh(house,-1)
-	fit_out_options.visible = kind == "Empty"
+	fit_out_options.visible = planning and kind == "Empty"
 	update_maintenance(planning)
 	for key: String in room_buttons:
 		room_buttons[key].text = key if house.creative else "%s  $%d" % [key,House.ROOMS[key][0]]
@@ -869,8 +872,8 @@ func refresh():
 	clear_button.disabled = not planning or owned or selected == 0 or kind == "Empty" or not house.can_afford(150)
 	clear_button.tooltip_text = "Buy back the home before removing it." if owned else ""
 	buyback_button.visible = owned
-	property_terms.visible = condo
-	property_traveler_button.visible = condo
+	property_terms.visible = condo and not fitting
+	property_traveler_button.visible = condo and not fitting
 	if condo:
 		property_traveler_button.text = "Inspect condo owner" if owned else "Inspect homebuyer"
 		property_traveler_button.disabled = planning or (not owned and not house.condos.viewing_by_unit.has(selected))
@@ -1121,7 +1124,7 @@ func update_plan_details(active: bool, q: Dictionary):
 		elif Plan.WIDTH.has(construction.tool):
 			estimate_note.text = "%d tiles  ·  %s per unit  ·  Supported floor is included in the placement quote." % [Plan.WIDTH[construction.tool],money(house.ROOMS[construction.tool][0])]
 		else:
-			estimate_note.text = construction.HINTS.get(construction.tool,"")
+			estimate_note.text = construction.tool_hint(construction.tool)
 		return
 	estimate.text = construction.caption(q)
 	var pieces := PackedStringArray()
@@ -1145,6 +1148,7 @@ func update_plan_details(active: bool, q: Dictionary):
 		if q.get("deck_tiles",0) > 0:
 			pieces.append("Floor %d × %s" % [q.deck_tiles,money(Plan.FLOOR_COST)])
 		if q.get("storey_cost",0) > 0: pieces.append("New storey "+money(q.storey_cost))
+		if q.ok and house.phase >= 0: pieces.append("Opens Day %d" % (house.day+1))
 	if q.ok or q.cost > 0:
 		pieces.append("Creative budget" if house.creative else "Total "+money(q.cost))
 		if q.ok and q.cost > 0 and not house.creative: pieces.append("After "+money(house.cash-q.cost))
@@ -1201,6 +1205,8 @@ func update_accounts():
 		statement_values.text = "\n".join(amounts)
 		var lost: int = receipt.get("utility_lost_sales",0)
 		var notes := PackedStringArray()
+		if receipt.get("service_construction",0) > 0:
+			notes.append("Construction paid during service  %s." % money(receipt.service_construction))
 		if receipt.has("civic_grant"):
 			var visit: Dictionary = house.civic.status(house)
 			if visit.last_day==receipt.day and not str(visit.last_reason).is_empty():
@@ -1213,6 +1219,9 @@ func update_accounts():
 				money(receipt.repair_lost_income),receipt.repairs_completed,receipt.repair_backlog])
 			if receipt.repair_misses>0: notes.append("Unreachable repair visits  %d" % receipt.repair_misses)
 		statement_note.text = "\n".join(notes)
+	if house.phase >= 0 and house.service_build_spend > 0:
+		var paid := "Construction paid today  %s." % money(house.service_build_spend)
+		statement_note.text = paid if statement_note.text.is_empty() else statement_note.text+"\n"+paid
 	statement_note.visible = not statement_note.text.is_empty()
 	credit_label.visible = not house.creative
 	credit_actions.visible = not house.creative
@@ -1528,7 +1537,7 @@ func _process(delta: float):
 			stop_following()
 			board.goal_focus += direction.normalized()*board.goal_span*minf(delta,0.1)*0.75
 	var was_moving: bool = board.focus.distance_squared_to(board.goal_focus)>.000001 or absf(board.span-board.goal_span)>.0001
-	board.camera_step(delta if settings.smooth_camera else 2.0)
+	if not construction.dragging: board.camera_step(delta if settings.smooth_camera else 2.0)
 	if was_moving and not construction.tool.is_empty(): construction.hover(construction.pointer)
 	if modal_open:
 		sound.follow(house,board,delta,true,false)
@@ -1554,7 +1563,7 @@ func _process(delta: float):
 		status_line.text = "   "+house.summary
 		if house.receipt.get("condo_closings",0)>0: sound.feedback(&"keys")
 	draw_scene()
-	update_follow_camera()
+	if not construction.dragging: update_follow_camera()
 	sound.follow(house,board,delta,paused,skipping)
 
 func _input(event: InputEvent):

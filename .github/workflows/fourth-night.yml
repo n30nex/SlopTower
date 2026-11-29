@@ -24,3 +24,11 @@ jobs:
           if ($status -ne 0 -or ($lines -match 'SCRIPT ERROR|SHADER ERROR|Failed to load script')) { throw 'The career failed to run.' }
           $report = $lines | Where-Object { "$_" -match '^\{"errors"' } | Select-Object -Last 1 | ConvertFrom-Json
           if (-not $report.passed) { throw 'Operating tower checks failed.' }
+      - name: Refit the highest floor while its lifts carry passengers
+        shell: pwsh
+        run: |
+          $output = & $env:TRANSIT_EDITOR --headless --audio-driver Dummy --path ./benchmark --script (Resolve-Path './tools/verify-live-build-highrise.gd') 2>&1
+          $status = $LASTEXITCODE
+          $output | Write-Output
+          $report = $output | Where-Object { "$_" -match '^\{' } | Select-Object -Last 1 | ConvertFrom-Json
+          if ($status -ne 0 -or -not $report.passed) { throw 'High-rise construction failed.' }
