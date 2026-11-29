@@ -1350,6 +1350,7 @@ func clock_action():
 		refresh()
 	else:
 		paused = not paused
+		if not paused: status_until = 0
 		refresh()
 
 func set_speed(multiplier: int):

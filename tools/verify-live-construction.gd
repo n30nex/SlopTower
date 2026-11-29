@@ -187,7 +187,8 @@ func inspect_fit_out() -> bool:
 	station.board.camera_step(2.0)
 	pointer(Vector2(12,82))
 	await capture("live-build-room")
-	if not check(not station.paused and station.speed==4,"The restored tower resumes with its remembered speed"): return false
+	if not check(not station.paused and station.speed==4 and not station.status_line.text.contains("Press Resume") and station.open_button.text=="Pause",
+		"The restored tower resumes at its remembered speed and clears the old paused instruction"): return false
 	if not await tab("Accounts"): return false
 	return check(station.statement_note.text.contains("Construction paid today") and station.statement_note.text.contains(station.money(paid)),
 		"Accounts records the exact paid capital before the operating statement posts")
