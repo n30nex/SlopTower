@@ -220,7 +220,7 @@ jobs:
           & $env:TRANSIT_EDITOR --headless --audio-driver Dummy --main-pack (Join-Path $game 'SlopTower.pck') --script (Resolve-Path ./tools/prepare-mixed-close.gd) -- $fixtures
           if ($LASTEXITCODE -ne 0) { throw 'The occupied fixture failed.' }
           $failed = @()
-          foreach ($case in 'vacant-fullscreen','mixed-windowed','mixed-fullscreen','mixed-return-windowed') {
+          foreach ($case in 'vacant-fullscreen','mixed-windowed','mixed-fullscreen','mixed-return-windowed','mixed-maximized-return') {
             python ./tools/verify-windows-lifecycle.py --game-directory $game --fixture-directory $fixtures --output-directory $evidence --case $case --rendering-driver d3d12
             if ($LASTEXITCODE -ne 0) { $failed += $case }
           }

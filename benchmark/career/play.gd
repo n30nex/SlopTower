@@ -52,6 +52,9 @@ var fourth_scenario_button: Button
 var basement_panel: BasementPanel
 var selected_basement := Vector2i.ZERO
 var sizing_dock := false
+var return_window_mode := DisplayServer.WINDOW_MODE_WINDOWED
+var return_window := Rect2i()
+var return_monitor := Rect2i()
 var treasury: Label
 var calendar: Label
 var unit_name: Label
@@ -1618,6 +1621,25 @@ func _notification(what: int):
 		dragged = false
 		skip_click = false
 
+func toggle_fullscreen():
+	var mode := DisplayServer.window_get_mode()
+	var screen := DisplayServer.window_get_current_screen()
+	var monitor := Rect2i(DisplayServer.screen_get_position(screen),DisplayServer.screen_get_size(screen))
+	if mode not in [DisplayServer.WINDOW_MODE_FULLSCREEN,DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN]:
+		return_window_mode = mode
+		return_monitor = monitor
+		return_window = Rect2i(DisplayServer.window_get_position(),DisplayServer.window_get_size())
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+		return
+
+	if return_window_mode == DisplayServer.WINDOW_MODE_MAXIMIZED:
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MAXIMIZED)
+		return
+	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+	if return_window.has_area() and monitor == return_monitor:
+		DisplayServer.window_set_size(return_window.size)
+		DisplayServer.window_set_position(return_window.position)
+
 func _unhandled_input(event: InputEvent):
 	if verification or not is_instance_valid(board) or photo_count >= 0 or site_picker.visible or lift_diagram.visible or settings.visible or buyback_dialog.visible: return
 	if event is InputEventMouseButton and event.pressed:
@@ -1683,9 +1705,7 @@ func _unhandled_input(event: InputEvent):
 			KEY_2, KEY_KP_2: set_speed(2)
 			KEY_4, KEY_KP_4: set_speed(4)
 			KEY_8, KEY_KP_8: set_speed(8)
-			KEY_F11:
-				var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
-				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
+			KEY_F11: toggle_fullscreen()
 			_: return
 	else: return
 	get_viewport().set_input_as_handled()
