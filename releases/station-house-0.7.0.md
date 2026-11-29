@@ -23,3 +23,5 @@ A second street car also works with the original transfer. In that comparison it
 - **Service call**, **Open house**, both districts, the 220-floor example and free construction remain available. Extract the entire Windows ZIP and start **SlopTower.exe** to play offline.
 
 [Inspect Office 05A](https://github.com/n30nex/SlopTower/blob/station-house-v0.7.0/docs/benchmarks/station-house-0.7.0/rush-hour.jpg) · [Follow a queued commuter](https://github.com/n30nex/SlopTower/blob/station-house-v0.7.0/docs/benchmarks/station-house-0.7.0/lobby-queue.jpg) · [First office cost preview](https://github.com/n30nex/SlopTower/blob/station-house-v0.7.0/docs/benchmarks/station-house-0.7.0/build-quote.jpg) · [Tenant condition overlay](https://github.com/n30nex/SlopTower/blob/station-house-v0.7.0/docs/benchmarks/station-house-0.7.0/tower-survey.jpg)
+
+Release qualification checks the Windows export, then downloads the public ZIP and runs the same career, controls and save tests on a fresh extraction.

@@ -3,11 +3,11 @@
     "Godot-Licenses.txt": "5f15c9d509227adf18be3de1634a3731e214ac0afb8164d4cecdc2c7d1385d21",
     "README.txt": "54c7df8eed4ff1ba56bedbdb41736941d3f4fe579cb3a2408866dcbbe03a1b98",
     "SlopTower.exe": "d34d36f3be1a6c49c56525ae86469b92e4f417ddf0b43cf00dd80c385c4b0562",
-    "SlopTower.pck": "e43c7a18054f83a29a1710f19a83614bf8241a84413a0ef446a6caddb10d6058"
+    "SlopTower.pck": "3d9e36b707ce7b1c901c0c81073f110079c0e0ff70b7dbf140a562994db38514"
   },
   "entry_scene": ".godot/exported/133200997/export-f3c90cdc34e8cef9dcde8c026efbe099-station.scn",
   "resources": {
-    ".godot/exported/133200997/export-f3c90cdc34e8cef9dcde8c026efbe099-station.scn": "6a2b089cfb296134ee5e7354c8a749c180778498180b97894e295f5ff2f525b2",
+    ".godot/exported/133200997/export-f3c90cdc34e8cef9dcde8c026efbe099-station.scn": "550128c06ee03c7a72dd39cc7e9397a1b21caa33848205ec3a3e16cbd902a23a",
     ".godot/global_script_class_cache.cfg": "f61aa7ad3097022d6a9d110ca3f73fa7bb348ec2cf9a6e7c9523574dc75f5a16",
     ".godot/imported/atrium-day.wav-ba7972af970fe19d850e22868d754749.sample": "a078ced1af43b11ecfe1019cc4b16404d607084c6fdf3424325e30bd23afdd44",
     ".godot/imported/atrium-night.wav-75cf598a89a6620348369c551db335eb.sample": "2a9bb28e7f7b8fed26858ec46b2a1e83326bc7d75c15b195516c4d6b9f7d8170",
@@ -59,7 +59,7 @@
     "career/audio/strip-out.wav.import": "1696fbee92f41a74880ddaa9bac26c70d802df5039d9d1a11ea86fff8cab7e4b",
     "career/audio/switch.wav.import": "bbdf5d646b00536d7023ced14fb871c416df048ec5663a99bb68f2a776c62884",
     "career/board.gd.remap": "e54d081c77087f8250f797a2eebd225588b468baf45d708085220d084b2b56ad",
-    "career/board.gdc": "8d75846d752e6bfb99bb27272f799b1f7ace2dac419bc39d7ab70e458bf11ab5",
+    "career/board.gdc": "b67be30ae8e396b43dc507649c92dd315779d351e4ad31ead02cc7320eaf9344",
     "career/check_banks.gd.remap": "4ac4e2ca3bae083d46a74d57fad54af758c0615cfd5b68137e0e21a72e1f6c95",
     "career/check_banks.gdc": "f49b368657830da075586550e5eb32d3758355a16012a2a04074bb939f4140f8",
     "career/check_calendar.gd.remap": "6599ba90d1a8a1517624711ef10d3bd85972632afaa4358f217b2a37657f8a95",
