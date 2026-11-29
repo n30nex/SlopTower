@@ -19,6 +19,8 @@ const Substructure = preload("res://career/substructure.gd")
 const ConcourseTraffic = preload("res://career/concourse_traffic.gd")
 const TransitExchange = preload("res://career/transit_exchange.gd")
 const FourthNight = preload("res://career/fourth_night.gd")
+const CivicInspection = preload("res://career/civic_inspection.gd")
+const InspectionDay = preload("res://career/inspection_day.gd")
 const LEVELS := Growth.MAX_LEVELS
 const PHASES := ["Morning arrivals", "Lunch at the café", "Back to work", "Evening departures", "Overnight"]
 const DEPARTURES := [420, 705, 795, 1040]
@@ -72,6 +74,7 @@ var maintenance := Maintenance.new()
 var tenant_query := TenantQuery.new()
 var substructure := Substructure.new()
 var concourse := ConcourseTraffic.new()
+var civic := CivicInspection.new()
 var night_stage := 0
 var crew_by_person := {}
 var visitor_by_person := {}
@@ -126,6 +129,7 @@ func make_transit(itinerary: Array):
 func set_mode(mode: String):
 	creative = mode in ["creative","example","creative_plot"]
 	if mode in ["plot","creative_plot"]:
+		civic.cancel(self)
 		layout.blank(self)
 		summary = "Click or drag a street lobby to start your tower."
 		sim = make_transit([])
@@ -144,6 +148,8 @@ func set_mode(mode: String):
 		TransitExchange.setup(self)
 	elif mode == "fourth_night":
 		FourthNight.setup(self)
+	elif mode == "inspection_day":
+		InspectionDay.setup(self)
 	else: sim = make_transit([])
 
 func units_in_use() -> Array:
@@ -218,6 +224,7 @@ func demolish(unit: int) -> bool:
 func clear_unit(unit: int):
 	if condos.owned(unit): return
 	maintenance.remove_unit(unit)
+	civic.remove_room(unit)
 	layout.forget(unit)
 	rooms[unit] = "Empty"
 	occupancy[unit] = 0
@@ -319,6 +326,7 @@ func venue_status(unit: int) -> String:
 	return venues.status(self,unit)
 
 func person_role(person: int) -> String:
+	if person>=0 and person==civic.person: return "City inspector"
 	if concourse.by_person.has(person):
 		return "Rail passenger" if concourse.by_person[person].kind==ConcourseTraffic.PLATFORM else "Garage visitor"
 	if maintenance.by_person.has(person): return "Repair technician"
@@ -337,6 +345,7 @@ func person_role(person: int) -> String:
 	return "Traveler"
 
 func mobility_for(person: int) -> int:
+	if person>=0 and person==civic.person: return Transit.PUBLIC_ROUTE
 	if concourse.by_person.has(person): return Transit.PUBLIC_ROUTE
 	if person < 0 or person >= home.size() or crew_by_person.has(person) or maintenance.by_person.has(person): return Transit.GENERAL_ROUTE
 	if visitor_by_person.has(person) or venues.destinations.has(person) or condos.viewing_by_person.has(person): return Transit.PUBLIC_ROUTE
@@ -395,6 +404,7 @@ func start_day() -> bool:
 	condos.prepare(self)
 	maintenance.prepare(self)
 	concourse.prepare(self)
+	civic.prepare(self)
 	evening_guest_start = home.size()
 	night_stage = 0
 	phase = 0
@@ -441,7 +451,9 @@ func begin_phase():
 		var kind := rooms[unit]
 		var source := current_unit[person]
 		var target := source
-		if concourse.by_person.has(person):
+		if person==civic.person:
+			target = civic.target(self,source)
+		elif concourse.by_person.has(person):
 			target = concourse.target(self,person,source)
 		elif condos.viewing_by_person.has(person):
 			target = condos.target(person,source,phase)
@@ -524,6 +536,9 @@ func register_arrivals():
 		var reached: bool = sim.state[id] == sim.DONE
 		tenant_query.settled(self,id,person,reached)
 		if reached: current_unit[person] = trip[2]
+		if person==civic.person:
+			civic.arrive(self,reached,sim.wait_seconds[id])
+			continue
 		if concourse.by_person.has(person):
 			concourse.complete(self,person,reached)
 			continue
@@ -668,8 +683,10 @@ func settle():
 		trade += concourse_ledger.parking_fees+concourse_ledger.rail_receipts
 		upkeep += concourse_ledger.concourse_upkeep
 		lost += concourse_ledger.concourse_missed
+	var civic_statement := civic.settle()
+	if not civic_statement.is_empty() and civic.last.code in ["no_outbound","no_return"]: lost+=1
 	var operating_net := rents + trade + condos.dues - upkeep
-	var net := operating_net + condos.proceeds
+	var net := operating_net + condos.proceeds + int(civic_statement.get("civic_grant",0))
 	cash += net
 	var average := quality_total / maxi(1, leased)
 	rating = Growth.earned(rating,population,average,operating_net,floors_built)
@@ -677,6 +694,7 @@ func settle():
 	receipt.merge(venue_totals)
 	receipt.merge(venues.programs.totals())
 	receipt.merge(concourse_ledger)
+	receipt.merge(civic_statement)
 	maintenance.inspect(self)
 	receipt.merge(maintenance.ledger())
 	receipt.merge({"office_rent":office_rent,"apartment_rent":apartment_rent})
@@ -692,6 +710,7 @@ func settle():
 		receipt.hotel_denied += operations.denied[unit]
 		receipt.hotel_unreachable += operations.route_losses[unit]
 	summary = "Day %d closed   ·   Rent $%d   ·   Sales $%d" % [day,rents,trade]
+	if not civic_statement.is_empty(): summary += "   ·   City grant $%d" % civic_statement.civic_grant
 	if condo_upkeep>0: summary += "   ·   Condo sales $%d   ·   Dues $%d" % [condos.proceeds,condos.dues]
 	summary += "   ·   Upkeep $%d   ·   Net $%d" % [upkeep,net]
 	day += 1

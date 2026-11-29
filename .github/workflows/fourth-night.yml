@@ -1,7 +1,7 @@
-name: Fourth night Windows playtest
+name: City inspection Windows playtest
 on:
   push:
-    branches: ['feature/fourth-night']
+    branches: ['feature/civic-review']
   workflow_dispatch:
 permissions:
   contents: read
@@ -24,10 +24,10 @@ jobs:
           $first = Join-Path $env:RUNNER_TEMP 'first-export'
           ./tools/Build-StationHouse.ps1 -Godot $env:TRANSIT_EDITOR -OutputDirectory $first
           ./tools/Build-StationHouse.ps1 -Godot $env:TRANSIT_EDITOR
-          $candidate = 'SlopTower-StationHouse-0.9.0-Windows-x64'
-          $output = Join-Path $env:RUNNER_TEMP 'playbill-results'
+          $candidate = 'SlopTower-StationHouse-0.10.0-Windows-x64'
+          $output = Join-Path $env:RUNNER_TEMP 'inspection-results'
           New-Item -ItemType Directory -Force $output | Out-Null
-          $manifest = Join-Path $output 'station-house-0.9.0-payload.json'
+          $manifest = Join-Path $output 'station-house-0.10.0-payload.json'
           python ./tools/pack_contents.py (Join-Path $first "$candidate/SlopTower.pck") --write-reference $manifest
           if ($LASTEXITCODE -ne 0) { throw 'Could not fingerprint the first export.' }
           $archive = (Resolve-Path "dist/$candidate.zip").Path
@@ -36,8 +36,8 @@ jobs:
           $install = Join-Path $env:RUNNER_TEMP 'second-clean-install'
           Expand-Archive -LiteralPath $archive -DestinationPath $install
           ./tools/Test-StationHouseExport.ps1 -Godot $env:TRANSIT_EDITOR -GameDirectory $install -Reference $manifest
-          "FOURTH_INSTALL=$install" >> $env:GITHUB_ENV
-          "FOURTH_EVIDENCE=$output" >> $env:GITHUB_ENV
+          "CIVIC_INSTALL=$install" >> $env:GITHUB_ENV
+          "CIVIC_EVIDENCE=$output" >> $env:GITHUB_ENV
       - name: Migrate real audiences mid-performance in both districts
         shell: pwsh
         run: |
@@ -48,33 +48,33 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Could not import the earlier game.' }
           & $env:TRANSIT_EDITOR --headless --path ./previous-game/benchmark --script $script -- write $fixture
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $fixture)) { throw 'Could not produce a genuine old concert save.' }
-          & $env:TRANSIT_EDITOR --headless --main-pack (Join-Path $env:FOURTH_INSTALL 'SlopTower.pck') --script $script -- resume $fixture
+          & $env:TRANSIT_EDITOR --headless --main-pack (Join-Path $env:CIVIC_INSTALL 'SlopTower.pck') --script $script -- resume $fixture
           if ($LASTEXITCODE -ne 0) { throw 'A historical performance failed to resume.' }
-      - name: Exercise the full-size music-hall inspector
+      - name: Run a second district inspection at 1080p
         shell: pwsh
         run: |
-          $report = & $env:TRANSIT_EDITOR --headless --audio-driver Dummy --main-pack (Join-Path $env:FOURTH_INSTALL 'SlopTower.pck') --script (Resolve-Path ./tools/verify-playbill-desk.gd) -- --playbill-1080
+          $report = & $env:TRANSIT_EDITOR --headless --audio-driver Dummy --main-pack (Join-Path $env:CIVIC_INSTALL 'SlopTower.pck') --script (Resolve-Path ./tools/verify-city-review-desk.gd) -- --inspection-waterfront --inspection-1080
           $status = $LASTEXITCODE
           $report | Write-Output
           $result = $report | Where-Object { $_ -match '^\{' } | Select-Object -Last 1 | ConvertFrom-Json
-          if ($status -ne 0 -or -not $result.passed) { throw 'The 1080p music-hall desk failed.' }
+          if ($status -ne 0 -or -not $result.passed) { throw 'The 1080p Harbour inspection failed.' }
       - name: Keep the verified game and both-build reference
         uses: actions/upload-artifact@v4
         with:
-          name: Fourth-night-Windows-development
+          name: City-inspection-Windows-development
           path: |
             dist/*Windows-x64.zip
             dist/*Windows-x64.zip.sha256
-            ${{ runner.temp }}/playbill-results/station-house-0.9.0-payload.json
+            ${{ runner.temp }}/inspection-results/station-house-0.10.0-payload.json
           if-no-files-found: error
           retention-days: 14
       - name: Record the verified resource reference
         shell: pwsh
         run: |
-          $ref = (Get-Content -Raw (Join-Path $env:FOURTH_EVIDENCE 'station-house-0.9.0-payload.json') | ConvertFrom-Json | ConvertTo-Json -Depth 5 -Compress)
+          $ref = (Get-Content -Raw (Join-Path $env:CIVIC_EVIDENCE 'station-house-0.10.0-payload.json') | ConvertFrom-Json | ConvertTo-Json -Depth 5 -Compress)
           Write-Host "STATION_REFERENCE $ref"
   gallery:
-    name: Render the hall and its booking desk
+    name: Render the inspection, denial and grant
     needs: playtest
     runs-on: windows-2022
     timeout-minutes: 18
@@ -83,27 +83,27 @@ jobs:
       - uses: ./.github/actions/setup-godot
       - uses: actions/download-artifact@v4
         with:
-          name: Fourth-night-Windows-development
+          name: City-inspection-Windows-development
           path: ${{ runner.temp }}/candidate-archive
-      - name: Photograph the advertised bill, onstage audience and next-day receipts
+      - name: Photograph the booked visit, blocked route and successful inspection
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $archive = @(Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP 'candidate-archive') -Recurse -Filter 'SlopTower-StationHouse-0.9.0-Windows-x64.zip')
+          $archive = @(Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP 'candidate-archive') -Recurse -Filter 'SlopTower-StationHouse-0.10.0-Windows-x64.zip')
           if ($archive.Count -ne 1) { throw 'Expected a single verified game archive.' }
           $game = Join-Path $env:RUNNER_TEMP 'gallery-game'
           Expand-Archive -LiteralPath $archive[0].FullName -DestinationPath $game
-          $gallery = Join-Path $env:RUNNER_TEMP 'music-hall-gallery'
+          $gallery = Join-Path $env:RUNNER_TEMP 'inspection-gallery'
           $env:APPDATA = Join-Path $env:RUNNER_TEMP 'gallery-profile'
           New-Item -ItemType Directory -Path $gallery,$env:APPDATA -Force | Out-Null
           $pack = Join-Path $game 'SlopTower.pck'
-          $fixture = (Resolve-Path ./tools/verify-playbill-desk.gd).Path
-          $run = & $env:TRANSIT_EDITOR --verbose --rendering-method forward_plus --rendering-driver d3d12 --audio-driver Dummy --windowed --resolution 1280x720 --main-pack $pack --script $fixture -- "--playbill-capture=$gallery" 2>&1
+          $fixture = (Resolve-Path ./tools/verify-city-review-desk.gd).Path
+          $run = & $env:TRANSIT_EDITOR --verbose --rendering-method forward_plus --rendering-driver d3d12 --audio-driver Dummy --windowed --resolution 1280x720 --main-pack $pack --script $fixture -- "--inspection-capture=$gallery" 2>&1
           $status = $LASTEXITCODE
           $run | Write-Output
           $result = $run | Where-Object { "$_" -match '^\{' } | Select-Object -Last 1 | ConvertFrom-Json
-          if ($status -ne 0 -or -not $result.passed) { throw 'The visible hall playthrough failed.' }
-          foreach ($name in 'program-preview','show-on-stage','program-result') {
+          if ($status -ne 0 -or -not $result.passed) { throw 'The visible inspection playthrough failed.' }
+          foreach ($name in 'review-booked','review-denied','review-follow','review-passed') {
             $picture = @(Get-ChildItem -LiteralPath $gallery -File | Where-Object { $_.BaseName -eq $name })
             if ($picture.Count -ne 1) { throw "Missing image $name." }
             $base64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($picture[0].FullName))
@@ -118,7 +118,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Fourth-night-native-gameplay
-          path: ${{ runner.temp }}/music-hall-gallery
+          name: City-inspection-native-gameplay
+          path: ${{ runner.temp }}/inspection-gallery
           if-no-files-found: warn
           retention-days: 14

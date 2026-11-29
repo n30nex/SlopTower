@@ -81,6 +81,9 @@ func run() -> Array:
 	var playbills := preload("res://career/check_playbills.gd").new()
 	mistakes.append_array(playbills.run())
 	print("Playbill comparison ",JSON.stringify(playbills.results))
+	var civic := preload("res://career/check_civic_inspection.gd").new()
+	mistakes.append_array(civic.run())
+	print("City access inspection ",JSON.stringify(civic.results))
 	mistakes.append_array(preload("res://career/check_utilities.gd").new().run())
 	mistakes.append_array(preload("res://career/check_calendar.gd").new().run())
 	return mistakes

@@ -1,9 +1,16 @@
-SlopTower | Station House 0.9.0
+SlopTower | Station House 0.10.0
 
 Extract the whole ZIP and open SlopTower.exe. Keep SlopTower.pck beside it.
 The game runs offline. You start with a vacant lot beside a commuter station.
 Tower > New tower also offers a waterfront site, furnished starter buildings,
 creative construction and a populated 220-floor example.
+
+Try Inspection day
+  In Tower > New tower, choose Inspection day and book the review for Office
+  03A. Its public lift stop is closed. You can run the visit as booked or
+  reopen the F03 stop for $250 before opening the day. Follow the inspector
+  to the office and back. A timely visit and a satisfactory tenant report
+  earn the tower a one-time $1,500 grant, itemized separately in Accounts.
 
 Try Fourth night
   Choose Tower > New tower > Career · Fourth night. The second-floor music

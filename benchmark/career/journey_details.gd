@@ -5,6 +5,22 @@ static func unit_name(house, unit: int) -> String:
 	if unit >= house.rooms.size(): return "Station"
 	return "%s %s" % [house.rooms[unit],house.layout.address(unit)]
 
+static func city_review(house, visit: Dictionary) -> String:
+	var lines := PackedStringArray()
+	lines.append("%s · %s" % [visit.inspector,unit_name(house,int(visit.target))])
+	if not str(visit.reason).is_empty(): lines.append(str(visit.reason))
+	var measures := PackedStringArray()
+	if int(visit.visited_at)>=0:
+		var arrival_minute := int(visit.visited_at)
+		measures.append("Room %02d:%02d" % [arrival_minute/60,posmod(arrival_minute,60)])
+	if int(visit.returned_at)>=0:
+		var return_minute := int(visit.returned_at)
+		measures.append("Lobby %02d:%02d" % [return_minute/60,posmod(return_minute,60)])
+	if int(visit.score)>=0: measures.append("Service %d/100" % int(visit.score))
+	if int(visit.wait_s)>0: measures.append("%d s lift wait" % int(visit.wait_s))
+	if not measures.is_empty(): lines.append(" · ".join(measures))
+	return "\n".join(lines)
+
 static func next_person(house, after_id := -1) -> int:
 	if house.phase < 0 or not house.cohort_started or house.trips.is_empty(): return -1
 	var sim = house.sim
@@ -38,6 +54,8 @@ static func describe(house, person_id: int) -> String:
 	if house.phase < 0 or person_id >= house.current_unit.size(): return "The operating day has ended."
 	var who := "%s %03d" % [house.person_role(person_id),person_id+1]
 	var assignment := ""
+	if house.civic.person==person_id:
+		assignment = "\n"+city_review(house,house.civic.status(house))
 	if house.concourse.by_person.has(person_id):
 		assignment = "\n"+house.concourse.journey_note(house,person_id)
 		if not house.concourse.on_surface(person_id): return who+assignment
@@ -45,7 +63,7 @@ static func describe(house, person_id: int) -> String:
 		var unit: int = house.maintenance.by_person[person_id]
 		assignment = "\nWork order %s   ·   %s" % [house.layout.address(unit),house.maintenance.status(house,unit)]
 	var record: Dictionary = house.tenant_query.person(house,person_id)
-	if record.is_empty(): return who
+	if record.is_empty(): return who+assignment
 	var shift := "\nShift · %d s queued · %d missed · %s stress %d/100" % [
 		record.wait_s,record.missed,house.tenant_query.stress_name(record.stress),record.stress]
 	var id: int = record.active_trip

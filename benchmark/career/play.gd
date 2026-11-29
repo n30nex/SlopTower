@@ -10,6 +10,8 @@ const Journey = preload("res://career/journey_details.gd")
 const Desk = preload("res://career/tower_desk.gd")
 const Overview = preload("res://career/tower_overview.gd")
 const TenantQueryPanel = preload("res://career/tenant_query_panel.gd")
+const CityReviewPanel = preload("res://career/city_review_panel.gd")
+const InspectionDay = preload("res://career/inspection_day.gd")
 const HallProgramPanel = preload("res://career/hall_program_panel.gd")
 const FloorEntry = preload("res://career/floor_entry.gd")
 const BasementPanel = preload("res://career/basement_panel.gd")
@@ -36,6 +38,8 @@ var ui: UI
 var desk := Desk.new()
 var overview: Overview
 var tenant_query: TenantQueryPanel
+var city_review: CityReviewPanel
+var city_desk: CityReviewPanel
 var hall_program: HallProgramPanel
 var dock: PanelContainer
 var map_button: Button
@@ -269,6 +273,13 @@ func _ready():
 	tenant_query = TenantQueryPanel.new()
 	bay.add_child(tenant_query)
 	tenant_query.traveler_chosen.connect(follow_traveler)
+	city_review = CityReviewPanel.new()
+	bay.add_child(city_review)
+	city_review.setup(ui)
+	city_review.booking_requested.connect(book_city_review)
+	city_review.cancellation_requested.connect(cancel_city_review)
+	city_review.traveler_requested.connect(follow_traveler)
+	city_review.minimum_size_changed.connect(request_dock_size)
 	buyback_dialog = ConfirmationDialog.new()
 	buyback_dialog.title = "Buy back this home?"
 	buyback_dialog.ok_button_text = "Buy back home"
@@ -353,13 +364,18 @@ func _ready():
 	work_order_row.add_child(work_order_picker)
 	work_order_button = ui.button(work_order_row,"Show bay",show_work_order)
 	work_order_button.tooltip_text = "Focus this work order in the tower and inspect its progress"
-	ui.button(tower,"New tower…",choose_site)
+	ui.button(tower,"New tower…",choose_site).name = "NewTower"
 	site_picker = SitePicker.new()
 	add_child(site_picker)
 	site_picker.chosen.connect(new_site)
 	grade = ui.label(tower,"",16,UI.MUTED)
 	grade.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	grade.custom_minimum_size.y = 46
+	city_desk = CityReviewPanel.new()
+	tower.add_child(city_desk)
+	city_desk.setup(ui,true)
+	city_desk.room_requested.connect(show_review_room)
+	city_desk.traveler_requested.connect(follow_traveler)
 	statement_title = ui.label(accounts,"",17,UI.MINT)
 	var statement = ui.row(accounts)
 	statement_names = ui.label(statement,"",16)
@@ -596,6 +612,11 @@ func new_site(site_id: String):
 		focus_camera()
 	elif mode == "rush_hour":
 		pick(house.layout.anchor(RushHour.OFFICE_FLOOR,RushHour.OFFICE_COLUMN))
+	elif mode == "inspection_day":
+		pick(house.layout.anchor(InspectionDay.OFFICE_FLOOR,InspectionDay.OFFICE_COLUMN))
+		focus_camera()
+		city_review.book_button.grab_focus.call_deferred()
+		inspector_tabs.get_current_tab_control().call_deferred("ensure_control_visible",city_review.book_button)
 	elif mode == "fourth_night":
 		pick(House.FourthNight.HALL)
 		focus_camera()
@@ -758,6 +779,25 @@ func inspect_condo_traveler():
 				inspect_traveler(person)
 				return
 
+func book_city_review(unit: int):
+	if selected_basement.y>=0 and selected==unit and house.civic.book(house,unit):
+		note = "City inspection booked for %s." % Journey.unit_name(house,unit)
+		sound.feedback(&"confirm")
+	refresh()
+
+func cancel_city_review():
+	if selected_basement.y>=0 and house.civic.cancel(house):
+		note = "City inspection canceled."
+		sound.feedback(&"confirm")
+	refresh()
+
+func show_review_room(unit: int):
+	if unit<=0 or unit>=house.rooms.size() or house.rooms[unit]=="Empty": return
+	inspector_tabs.current_tab = 0
+	pick(unit)
+	focus_camera()
+	inspector_tabs.get_current_tab_control().call_deferred("ensure_control_visible",city_review.heading)
+
 func book_hall_program(program: int):
 	if selected_basement.y >= 0 and house.venues.book_program(house,selected,program):
 		board.interior_art.refresh_stages(selected)
@@ -796,6 +836,8 @@ func refresh():
 	if not power.is_empty(): info += "\n"+power
 	unit_data.text = info
 	tenant_query.refresh(house,selected)
+	city_review.refresh(house,selected if selected_basement.y>=0 else -1)
+	if inspector_tabs.current_tab==2: city_desk.refresh(house,-1)
 	fit_out_options.visible = kind == "Empty"
 	update_maintenance(planning)
 	for key: String in room_buttons:
@@ -1134,6 +1176,9 @@ func update_accounts():
 		if concourse_upkeep > 0 or parking > 0 or rail > 0:
 			names.append_array(["Parking fees","Rail receipts","Underground upkeep"])
 			amounts.append_array([money(parking),money(rail),money(-concourse_upkeep)])
+		if receipt.has("civic_grant"):
+			names.append("City inspection grant")
+			amounts.append(money(int(receipt.civic_grant)))
 		var condo_upkeep: int = receipt.get("condo_upkeep",0)
 		if receipt.has("condo_closings"):
 			names.append_array(["Condo closings","Owner dues","Condo upkeep"])
@@ -1148,6 +1193,10 @@ func update_accounts():
 		statement_values.text = "\n".join(amounts)
 		var lost: int = receipt.get("utility_lost_sales",0)
 		var notes := PackedStringArray()
+		if receipt.has("civic_grant"):
+			var visit: Dictionary = house.civic.status(house)
+			if visit.last_day==receipt.day and not str(visit.last_reason).is_empty():
+				notes.append("City inspection · "+str(visit.last_reason))
 		if receipt.get("concourse_arrivals",0) > 0 or concourse_upkeep > 0:
 			notes.append("Underground entries %d · upstairs visits %d · round trips %d · missed %d." % [receipt.get("concourse_arrivals",0),receipt.get("concourse_visits",0),receipt.get("concourse_returns",0),receipt.get("concourse_missed",0)])
 		if lost: notes.append("Peak power cuts reduced income by %s." % money(lost))

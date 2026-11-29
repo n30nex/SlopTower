@@ -46,6 +46,8 @@ static func planning_snapshot(h) -> Dictionary:
 	if not basement.is_empty(): saved_plan["basement"] = basement
 	var gate_history: Dictionary = h.concourse.snapshot_history(h)
 	if not gate_history.is_empty(): saved_plan["concourse_history"] = gate_history
+	var civic: Dictionary=h.civic.snapshot(h)
+	if not civic.is_empty(): saved_plan["civic_review"]=civic
 	var playbills: Dictionary = h.venues.programs.snapshot(h)
 	if not playbills.is_empty(): saved_plan["show_programs"] = playbills
 	var maintenance: Dictionary = h.maintenance.snapshot(h)
@@ -233,7 +235,13 @@ static func restore_plan(data):
 			if h.receipt.condo_sales < count*House.CondoMarket.ASKING.front() or h.receipt.condo_sales > count*House.CondoMarket.ASKING.back(): return null
 			if h.receipt.condo_dues%House.CondoMarket.DUES!=0 or h.receipt.condo_upkeep>h.receipt.upkeep: return null
 		var property_income: int = h.receipt.get("condo_sales",0)+h.receipt.get("condo_dues",0)
-		if h.receipt.day+1 != data.day or h.receipt.net != h.receipt.rents+h.receipt.sales+property_income-h.receipt.upkeep: return null
+		var grant:=0
+		if data.ledger.has("civic_grant"):
+			if not integer(data.ledger.civic_grant,0,House.CivicInspection.GRANT): return null
+			grant=int(data.ledger.civic_grant)
+			if grant not in [0,House.CivicInspection.GRANT]: return null
+			h.receipt["civic_grant"]=grant
+		if h.receipt.day+1 != data.day or h.receipt.net != h.receipt.rents+h.receipt.sales+property_income+grant-h.receipt.upkeep: return null
 		for key in ["hotel_income","housekeeping","hotel_checkins","hotel_checkouts","hotel_cleaned","hotel_denied","hotel_unreachable","visitor_sales",
 			"retail_sales","ticket_sales","shop_visits","show_attendance","venue_full","venue_unreachable","venue_late","interest","utility_upkeep","utility_lost_sales"]:
 			if not integer(data.ledger.get(key,0),0,2000000000): return null
@@ -326,6 +334,7 @@ static func restore_plan(data):
 			h.operations.dirty[unit] = int(service.dirty[unit])
 	if not h.concourse.restore_history(h,data.get("concourse_history",{})): return null
 	if not h.venues.programs.restore(h,data.get("show_programs",{})): return null
+	if not h.civic.restore(h,data.get("civic_review",{})): return null
 	h.sim = h.make_transit([])
 	h.summary = "Ready to plan day %d." % h.day
 	return h
