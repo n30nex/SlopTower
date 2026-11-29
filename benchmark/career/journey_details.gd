@@ -38,6 +38,9 @@ static func describe(house, person_id: int) -> String:
 	if house.phase < 0 or person_id >= house.current_unit.size(): return "The operating day has ended."
 	var who := "%s %03d" % [house.person_role(person_id),person_id+1]
 	var assignment := ""
+	if house.concourse.by_person.has(person_id):
+		assignment = "\n"+house.concourse.journey_note(house,person_id)
+		if not house.concourse.on_surface(person_id): return who+assignment
 	if house.maintenance.by_person.has(person_id):
 		var unit: int = house.maintenance.by_person[person_id]
 		assignment = "\nWork order %s   ·   %s" % [house.layout.address(unit),house.maintenance.status(house,unit)]

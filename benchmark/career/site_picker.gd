@@ -4,7 +4,8 @@ const NightShift = preload("res://career/night_shift.gd")
 const OpenHouse = preload("res://career/open_house.gd")
 const ServiceCall = preload("res://career/service_call.gd")
 const RushHour = preload("res://career/rush_hour.gd")
-const MODE_IDS := ["career","creative","example","plot","creative_plot","night_shift","open_house","service_call","rush_hour"]
+const TransitExchange = preload("res://career/transit_exchange.gd")
+const MODE_IDS := ["career","creative","example","plot","creative_plot","night_shift","open_house","service_call","rush_hour","transit_exchange"]
 signal chosen(site_id: String)
 var options := OptionButton.new()
 var modes := OptionButton.new()
@@ -30,7 +31,7 @@ func _ready():
 	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	detail.custom_minimum_size = Vector2(480,65)
 	body.add_child(detail)
-	for label_text in ["Career  ·  Take over the existing tower","Creative  ·  Remodel the existing tower","Creative  ·  Explore a populated 220-floor tower","Career  ·  Build on a vacant lot","Creative  ·  Build on a vacant lot","Career  ·  The night shift","Career  ·  Open house","Career  ·  Service call","Career  ·  Rush hour"]:
+	for label_text in ["Career  ·  Take over the existing tower","Creative  ·  Remodel the existing tower","Creative  ·  Explore a populated 220-floor tower","Career  ·  Build on a vacant lot","Creative  ·  Build on a vacant lot","Career  ·  The night shift","Career  ·  Open house","Career  ·  Service call","Career  ·  Rush hour","Career  ·  Transit exchange"]:
 		modes.add_item(label_text)
 	modes.select(3)
 	modes.add_theme_font_size_override("font_size",18)
@@ -56,6 +57,8 @@ func update_description(index: int):
 		detail.text = ServiceCall.DESCRIPTION
 	elif mode_id() == "rush_hour":
 		detail.text = RushHour.DESCRIPTION
+	elif mode_id() == "transit_exchange":
+		detail.text = TransitExchange.DESCRIPTION
 
 func mode_id() -> String:
 	return MODE_IDS[maxi(0,modes.selected)]

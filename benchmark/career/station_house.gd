@@ -15,6 +15,9 @@ const OpenHouse = preload("res://career/open_house.gd")
 const ServiceCall = preload("res://career/service_call.gd")
 const RushHour = preload("res://career/rush_hour.gd")
 const TenantQuery = preload("res://career/tenant_query.gd")
+const Substructure = preload("res://career/substructure.gd")
+const ConcourseTraffic = preload("res://career/concourse_traffic.gd")
+const TransitExchange = preload("res://career/transit_exchange.gd")
 const LEVELS := Growth.MAX_LEVELS
 const PHASES := ["Morning arrivals", "Lunch at the café", "Back to work", "Evening departures", "Overnight"]
 const DEPARTURES := [420, 705, 795, 1040]
@@ -66,6 +69,8 @@ var condos := CondoMarket.new()
 var utilities := Utilities.new()
 var maintenance := Maintenance.new()
 var tenant_query := TenantQuery.new()
+var substructure := Substructure.new()
+var concourse := ConcourseTraffic.new()
 var night_stage := 0
 var crew_by_person := {}
 var visitor_by_person := {}
@@ -134,6 +139,8 @@ func set_mode(mode: String):
 		ServiceCall.setup(self)
 	elif mode == "rush_hour":
 		RushHour.setup(self)
+	elif mode == "transit_exchange":
+		TransitExchange.setup(self)
 	else: sim = make_transit([])
 
 func units_in_use() -> Array:
@@ -308,6 +315,8 @@ func venue_status(unit: int) -> String:
 	return venues.status(self,unit)
 
 func person_role(person: int) -> String:
+	if concourse.by_person.has(person):
+		return "Rail passenger" if concourse.by_person[person].kind==ConcourseTraffic.PLATFORM else "Garage visitor"
 	if maintenance.by_person.has(person): return "Repair technician"
 	if condos.viewing_by_person.has(person): return "Homebuyer"
 	if crew_by_person.has(person): return "Housekeeper"
@@ -324,6 +333,7 @@ func person_role(person: int) -> String:
 	return "Traveler"
 
 func mobility_for(person: int) -> int:
+	if concourse.by_person.has(person): return Transit.PUBLIC_ROUTE
 	if person < 0 or person >= home.size() or crew_by_person.has(person) or maintenance.by_person.has(person): return Transit.GENERAL_ROUTE
 	if visitor_by_person.has(person) or venues.destinations.has(person) or condos.viewing_by_person.has(person): return Transit.PUBLIC_ROUTE
 	var kind := rooms[home[person]]
@@ -380,6 +390,7 @@ func start_day() -> bool:
 	venues.prepare(self)
 	condos.prepare(self)
 	maintenance.prepare(self)
+	concourse.prepare(self)
 	evening_guest_start = home.size()
 	night_stage = 0
 	phase = 0
@@ -426,7 +437,9 @@ func begin_phase():
 		var kind := rooms[unit]
 		var source := current_unit[person]
 		var target := source
-		if condos.viewing_by_person.has(person):
+		if concourse.by_person.has(person):
+			target = concourse.target(self,person,source)
+		elif condos.viewing_by_person.has(person):
 			target = condos.target(person,source,phase)
 		elif venues.destinations.has(person):
 			target = venues.target(person,source,phase,night_stage)
@@ -473,6 +486,7 @@ func tick():
 		return
 	elapsed_ticks += 1
 	clock_minute = mini(NEXT_DAWN, clock_minute + 2)
+	concourse.advance(self)
 	operations.clean(self)
 	maintenance.work(self)
 	if phase == 4 and (not venues.has_show or night_stage == 2):
@@ -506,6 +520,9 @@ func register_arrivals():
 		var reached: bool = sim.state[id] == sim.DONE
 		tenant_query.settled(self,id,person,reached)
 		if reached: current_unit[person] = trip[2]
+		if concourse.by_person.has(person):
+			concourse.complete(self,person,reached)
+			continue
 		if maintenance.by_person.has(person):
 			maintenance.arrive(self,person,trip[2],reached)
 			continue
@@ -640,6 +657,12 @@ func settle():
 	var venue_totals := venues.totals()
 	lost += venue_totals.venue_unreachable + condos.missed_trips
 	visitor_sales = visitor_receipts
+	concourse.close()
+	var concourse_ledger := concourse.ledger()
+	if not concourse_ledger.is_empty():
+		trade += concourse_ledger.parking_fees+concourse_ledger.rail_receipts
+		upkeep += concourse_ledger.concourse_upkeep
+		lost += concourse_ledger.concourse_missed
 	var operating_net := rents + trade + condos.dues - upkeep
 	var net := operating_net + condos.proceeds
 	cash += net
@@ -647,6 +670,7 @@ func settle():
 	rating = Growth.earned(rating,population,average,operating_net,floors_built)
 	receipt = {"day":day, "rents":rents,"sales":trade,"upkeep":upkeep,"net":net,"quality":average,"unreachable":lost,"population":population}
 	receipt.merge(venue_totals)
+	receipt.merge(concourse_ledger)
 	maintenance.inspect(self)
 	receipt.merge(maintenance.ledger())
 	receipt.merge({"office_rent":office_rent,"apartment_rent":apartment_rent})

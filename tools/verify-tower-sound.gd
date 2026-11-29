@@ -183,6 +183,32 @@ func service_sounds(sound):
 func player_settings_fingerprint() -> String:
 	return FileAccess.get_sha256("user://audio.cfg") if FileAccess.file_exists("user://audio.cfg") else "absent"
 
+func concourse_sounds(sound):
+	var h := House.new()
+	h.set_mode("transit_exchange")
+	var view := Cutaway.new()
+	view.focus = Vector2(0,-7)
+	view.span = 38
+	var heard := {}
+	var capture := func(cue,point):
+		if cue not in [&"rail",&"gate"]: return
+		var cell: Vector2i = h.concourse.last_train_cell if cue == &"rail" else h.concourse.last_garage_cell
+		var expected := Vector2(House.Plan.world_x(cell.x),(cell.y+0.5)*view.H)
+		expect(cell.y < 0 and point.distance_to(expected) < .01,"The concourse sound originates at the actual vehicle")
+		heard[cue] = 1 + int(heard.get(cue,0))
+	sound.cue_played.connect(capture)
+	sound.follow(h,view,.12,false,false)
+	h.start_day()
+	for tick in 1800:
+		h.tick()
+		sound.follow(h,view,.12,false,false)
+		if heard.size() == 2 or h.phase < 0: break
+	expect(heard.has(&"rail") and heard.has(&"gate"),"An arriving train and a garage vehicle each play their original cue")
+	var sounds_at_pause := heard.duplicate()
+	for step in 8: sound.follow(h,view,.12,true,false)
+	expect(heard == sounds_at_pause,"A paused train and gate cannot retrigger their arrival sounds")
+	sound.cue_played.disconnect(capture)
+
 func verify():
 	sample_assets()
 	var fingerprint := player_settings_fingerprint()
@@ -193,6 +219,7 @@ func verify():
 	await native_mix(sound)
 	await follow_tower(sound)
 	service_sounds(sound)
+	concourse_sounds(sound)
 	sound.set_volume(0.24)
 	sound.set_volume(0.61)
 	var prefs := ConfigFile.new()

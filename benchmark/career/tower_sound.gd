@@ -13,17 +13,21 @@ const CUES := {
 	&"restart": preload("res://career/audio/blower-restart.wav"),
 	&"arrival": preload("res://career/audio/lift-arrival.wav"),
 	&"doors": preload("res://career/audio/lift-doors.wav"),
+	&"rail": preload("res://career/audio/platform-arrival.wav"),
+	&"gate": preload("res://career/audio/parking-barrier.wav"),
 }
-const LEVELS := {&"build":0.84, &"remove":0.8, &"reject":0.75, &"confirm":0.77, &"keys":0.68, &"arrival":0.62, &"doors":0.39, &"repair":0.64, &"restart":0.56}
-const GAPS := {&"build":0.14, &"remove":0.14, &"reject":0.32, &"confirm":0.16, &"keys":0.68, &"arrival":1.55, &"doors":0.56, &"repair":0.42, &"restart":0.58}
+const LEVELS := {&"build":0.84, &"remove":0.8, &"reject":0.75, &"confirm":0.77, &"keys":0.68, &"arrival":0.62, &"doors":0.39, &"repair":0.64, &"restart":0.56, &"rail":0.68, &"gate":0.52}
+const GAPS := {&"build":0.14, &"remove":0.14, &"reject":0.32, &"confirm":0.16, &"keys":0.68, &"arrival":1.55, &"doors":0.56, &"repair":0.42, &"restart":0.58, &"rail":2.8, &"gate":0.9}
 const MOTOR = preload("res://career/audio/lift-motor.wav")
 const DAY = preload("res://career/audio/atrium-day.wav")
 const NIGHT = preload("res://career/audio/atrium-night.wav")
 const UI_POOL := Vector2i(0,2)
 const LIFT_POOL := Vector2i(2,6)
 const WORK_POOL := Vector2i(6,8)
-const VOICE_POOLS := {&"arrival":LIFT_POOL,&"doors":LIFT_POOL,&"repair":WORK_POOL,&"restart":WORK_POOL}
-const FX_VOICES := 8
+const BELOW_STREET_POOL := Vector2i(8,10)
+const VOICE_POOLS := {&"arrival":LIFT_POOL,&"doors":LIFT_POOL,&"repair":WORK_POOL,&"restart":WORK_POOL,
+	&"rail":BELOW_STREET_POOL,&"gate":BELOW_STREET_POOL}
+const FX_VOICES := 10
 const MIX_INTERVAL := 0.045
 
 var preferences_path := "user://audio.cfg"
@@ -53,6 +57,9 @@ var _repair_house := 0
 var _repair_day := -1
 var _repair_revision := -1
 var _repair_states := {}
+var _concourse_instance := 0
+var _concourse_day := -1
+var _concourse_events := Vector2i.ZERO
 
 func _ready() -> void:
 	_bus = AudioServer.get_bus_index(MIX_BUS)
@@ -180,7 +187,9 @@ func feedback(cue: StringName, point := Vector2.INF) -> bool:
 func follow(house, board, delta: float, paused: bool, skipping: bool) -> void:
 	_focus = board.focus
 	_span = board.span
-	_listen_for_repairs(house,board.H,house.phase>=0 and not paused and not skipping and not muted and volume>0.0)
+	var audible: bool = house.phase>=0 and not paused and not skipping and not muted and volume>0.0
+	_listen_for_repairs(house,board.H,audible)
+	_listen_for_concourse(house,board.H,audible)
 	if muted or volume <= 0.0: return
 	if house.phase >= 0 and house.cohort_started and not paused and not skipping:
 		_sample_cars(house.sim,board.H)
@@ -203,6 +212,21 @@ func follow(house, board, delta: float, paused: bool, skipping: bool) -> void:
 	_mix_loop(_day,_day_gain)
 	_mix_loop(_night,_night_gain)
 	_mix_loop(_motor,_motor_gain)
+
+func _listen_for_concourse(house, floor_height: float, audible: bool):
+	var traffic = house.concourse
+	var which: int = house.get_instance_id()
+	var events := Vector2i(traffic.train_sound_events,traffic.garage_sound_events)
+	if _concourse_instance == which and _concourse_day == house.day and audible:
+		if events.x > _concourse_events.x:
+			var platform: Vector2i = traffic.last_train_cell
+			feedback(&"rail",Vector2(house.Plan.world_x(platform.x),(platform.y+0.5)*floor_height))
+		if events.y > _concourse_events.y:
+			var barrier: Vector2i = traffic.last_garage_cell
+			feedback(&"gate",Vector2(house.Plan.world_x(barrier.x),(barrier.y+0.5)*floor_height))
+	_concourse_events = events
+	_concourse_day = house.day
+	_concourse_instance = which
 
 func _listen_for_repairs(house, floor_height: float, audible: bool):
 	var maintenance = house.maintenance

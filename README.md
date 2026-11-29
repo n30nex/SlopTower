@@ -2,11 +2,13 @@
 
 SlopTower is an original, free Windows tower-management game. Build an architectural cutaway above a commuter station or a waterfront market. Follow a tenant through the morning lift queue, the office, lunch and the trip home. Tomorrow's rent, sales, hotel bookings and construction budget depend on what happened inside the building today.
 
-**Station House 0.7.0** puts construction, tenant inspection and lift traffic on the tower view. Drag out offices and their supporting floor in one purchase. Click a room to see who works there, follow someone into a queue, or use the map to find the longest waits across 220 floors. [Release notes](releases/station-house-0.7.0.md) · [Windows downloads](https://github.com/n30nex/SlopTower/releases)
+**Station House 0.8.0** adds three buildable basement levels. Excavate under your lot, connect the decks to the lobby, and operate parking garages and rail platforms. Visitors walk through the basement and use the same upstairs transport as your tenants. They pay when they make it back. [Release notes](releases/station-house-0.8.0.md) · [Windows downloads](https://github.com/n30nex/SlopTower/releases)
 
-Extract the whole ZIP and open **SlopTower.exe** to play offline. Choose **Rush hour** on the vacant lot. Office 05A has 15 workers who change lifts on floor 3. Open the day, click the office and follow a worker. The **Lift waits** overlay shows which landing is backing up. At dawn you can buy a second street car or open a direct stop on floor 5. Watch what each decision does to the next morning’s queue and to the office’s lease renewals.
+Extract the whole ZIP and open **SlopTower.exe** to play offline. Choose **Transit exchange** on the vacant lot. The garage and train station beneath the offices share a closed passage on B1. Open one day with it closed, then try the same morning with it open. Follow a visitor from their arrival to the office and back. Accounts shows how many completed the round trip and what they paid.
 
-![Office 05A and its occupants in the tower desk, with the condition map open](docs/benchmarks/station-house-0.7.0/rush-hour.jpg)
+![The underground exchange beneath the occupied tower](docs/benchmarks/station-house-0.8.0/transit-exchange.jpg)
+
+Try **Rush hour** to run the upstairs tower desk. Office 05A’s employees change lifts on floor 3. Open the day, click the office and follow a worker. Use **Map → Lift waits** to find a busy landing. At dawn compare a new direct stop with adding a second car.
 
 ## Your first tower
 
@@ -22,7 +24,7 @@ Extract the whole ZIP and open **SlopTower.exe** to play offline. Choose **Rush 
 | Edit an elevator timetable | Open Transit and choose Service map. Select a stop to edit it or an independent bank to set its opening and closing time in 15-minute steps. |
 | Pan and zoom | Middle or right drag, WASD or arrows. Wheel or pinch to zoom at the pointer. |
 | Focus a room or frame the whole tower | Double-click a bay or press F. Press Home to fit the tower. |
-| Find a floor | Ctrl+G and Enter. Page Up / Page Down move one floor, or ten with Ctrl. |
+| Find a floor | Ctrl+G, enter F5 or B2, then press Enter. Page Up / Page Down step through the street boundary. Hold Ctrl to move ten floors. |
 | Open, pause or resume | Space |
 | Choose clock speed or advance a period | 1, 2, 4, 8 or N |
 | Fullscreen | F11 |

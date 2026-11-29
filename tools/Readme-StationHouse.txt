@@ -1,9 +1,23 @@
-SlopTower | Station House 0.7.0
+SlopTower | Station House 0.8.0
 
 Extract the whole ZIP and open SlopTower.exe. Keep SlopTower.pck beside it.
 The game runs offline. You start with a vacant lot beside a commuter station.
 Tower > New tower also offers a waterfront site, furnished starter buildings,
 creative construction and a populated 220-floor example.
+
+Try Transit exchange
+  The office building has a working garage and train platform on B1. Choose
+  Transit exchange and find the closed basement passage beneath the lobby.
+  During planning, select Underground, then Access passage and click that
+  stair. Open the day to see arrivals, follow a visitor to the upper office,
+  and see what the round trips paid in Accounts. The train's approach and
+  the parking barrier have their own positional sound.
+
+  B1, B2 and B3 are independent decks. Excavate only below built frontage
+  and link each depth to the one above. Parking uses four tiles. A station
+  platform uses five. A cut-off facility still has operating expenses.
+  The district supplies demand. Adding a second entrance shares those
+  travelers across the available facilities.
 
 Try Rush hour
   Choose Rush hour at the vacant lot, then Start new tower. Fifteen workers

@@ -42,6 +42,10 @@ static func planning_snapshot(h) -> Dictionary:
 		"utilities":h.utilities.snapshot(),
 		"housekeeping":{"crew":h.operations.crew,"dirty":Array(h.operations.dirty.slice(0,h.floors_built*2))}}
 	if not h.condos.deeds.is_empty(): saved_plan["condo_deeds"] = h.condos.snapshot()
+	var basement: Dictionary = h.substructure.snapshot()
+	if not basement.is_empty(): saved_plan["basement"] = basement
+	var gate_history: Dictionary = h.concourse.snapshot_history(h)
+	if not gate_history.is_empty(): saved_plan["concourse_history"] = gate_history
 	var maintenance: Dictionary = h.maintenance.snapshot(h)
 	if not maintenance.is_empty(): saved_plan["maintenance"] = maintenance
 	return saved_plan
@@ -246,10 +250,12 @@ static func restore_plan(data):
 			if h.receipt.office_rent+h.receipt.apartment_rent+h.receipt.hotel_income!=h.receipt.rents: return null
 		if h.receipt.visitor_sales + h.receipt.retail_sales + h.receipt.ticket_sales > h.receipt.sales: return null
 		if h.receipt.retail_sales > h.receipt.shop_visits*House.Venues.PRICE.Shop or h.receipt.ticket_sales > h.receipt.show_attendance*House.Venues.PRICE["Music Hall"]: return null
+		if not read_concourse_receipt(h.receipt,data.ledger): return null
 	h.floors_built = int(data.floors)
 	if data.schema >= 4:
 		if not read_plan(h,data.get("floor_plan")): return null
 	else: h.layout.lift_top = h.floors_built-1
+	if not h.substructure.restore(h,data.get("basement",{})): return null
 	if not h.venues.restore(data.get("venues",[]),h): return null
 	if not h.credit.restore(data.get("debt",0)): return null
 	if not h.utilities.restore(data.get("utilities",{})): return null
@@ -304,9 +310,26 @@ static func restore_plan(data):
 			var remaining: int = House.ROOMS["Hotel"][1] - h.occupancy[unit] if h.rooms[unit] == "Hotel" else 0
 			if not integer(service.dirty[unit],0,remaining): return null
 			h.operations.dirty[unit] = int(service.dirty[unit])
+	if not h.concourse.restore_history(h,data.get("concourse_history",{})): return null
 	h.sim = h.make_transit([])
 	h.summary = "Ready to plan day %d." % h.day
 	return h
+
+static func read_concourse_receipt(receipt: Dictionary, ledger: Dictionary) -> bool:
+	var keys := ["concourse_arrivals","concourse_visits","concourse_returns","concourse_missed",
+		"parking_fees","rail_receipts","concourse_upkeep"]
+	if not keys.any(func(key): return ledger.has(key)): return true
+	for key: String in keys:
+		if not integer(ledger.get(key),0,2000000000): return false
+		receipt[key] = int(ledger[key])
+	if receipt.concourse_returns > receipt.concourse_visits or receipt.concourse_visits > receipt.concourse_arrivals: return false
+	if receipt.concourse_missed + receipt.concourse_returns != receipt.concourse_arrivals: return false
+	if receipt.concourse_missed > receipt.unreachable: return false
+	if receipt.parking_fees % House.ConcourseTraffic.PARKING_FEE != 0 or receipt.rail_receipts % House.ConcourseTraffic.RAIL_FEE != 0: return false
+	if receipt.parking_fees/House.ConcourseTraffic.PARKING_FEE + receipt.rail_receipts/House.ConcourseTraffic.RAIL_FEE != receipt.concourse_returns: return false
+	var other_sales: int = receipt.visitor_sales + receipt.retail_sales + receipt.ticket_sales
+	var accounted_costs: int = receipt.housekeeping + receipt.interest + receipt.utility_upkeep + receipt.get("repair_wages",0) + receipt.get("condo_upkeep",0)
+	return receipt.parking_fees + receipt.rail_receipts + other_sales <= receipt.sales and receipt.concourse_upkeep + accounted_costs <= receipt.upkeep
 
 static func read_one(path: String):
 	if not FileAccess.file_exists(path): return null

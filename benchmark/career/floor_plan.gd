@@ -2,6 +2,7 @@ extends RefCounted
 ## Half-open frontage intervals on a street-aligned grid. The two original
 ## bay IDs per storey stay stable in shared saves and traveler itineraries.
 const LEVELS = preload("res://career/growth.gd").MAX_LEVELS
+const Basement = preload("res://career/substructure.gd")
 const WEST := -24
 const EAST := 24
 const TILE := 4.75
@@ -169,6 +170,8 @@ func street_ready(h) -> bool:
 	return h.rooms[0] == "Lobby"
 
 func blank(h):
+	h.substructure.clear()
+	h.concourse.clear_history()
 	h.condos.deeds.clear()
 	h.maintenance = h.Maintenance.new()
 	h.rooms.fill("Empty")
@@ -210,6 +213,7 @@ func extend_deck(h, f: int, a: int, b: int):
 		right[f] = maxi(right[f],b)
 
 func quote(h, tool: String, start: Vector2i, end: Vector2i) -> Dictionary:
+	if tool in Basement.TOOLS: return h.substructure.quote(h,tool,start,end)
 	var f := start.y
 	var a := mini(start.x,end.x)
 	var b := maxi(start.x,end.x)+1
@@ -354,6 +358,7 @@ func quote(h, tool: String, start: Vector2i, end: Vector2i) -> Dictionary:
 			else:
 				if a != left[f] and b != right[f]: return reject(q,"Remove empty flooring from its outer edge.")
 				if f+1 < h.floors_built and covers(f+1,a,b): return reject(q,"This tile supports the floor above.")
+				if f==0 and h.substructure.covers(1,a,b): return reject(q,"This street tile supports the basement below.")
 				if transport_on(h,f,a): return reject(q,"This tile carries vertical transport.")
 			q.cost = CLEAR_COST
 		_:
@@ -385,6 +390,7 @@ func transport_on(h, f: int, col: int) -> bool:
 	return false
 
 func apply(h, tool: String, start: Vector2i, end: Vector2i) -> Dictionary:
+	if tool in Basement.TOOLS: return h.substructure.apply(h,tool,start,end)
 	var q := quote(h,tool,start,end)
 	if not q.ok: return q
 	if not h.purchase(q.cost): return reject(q,"The construction purchase could not be completed.")

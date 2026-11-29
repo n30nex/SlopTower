@@ -52,8 +52,9 @@ func align():
 	if data.atlas == null or size.x < 60 or size.y < 20: return
 	plot.position = Vector2(35,9)
 	plot.size = Vector2(size.x-58,size.y-18)
-	count = data.floors if window == 0 else mini(window,data.floors)
-	first = 0 if window == 0 else clampi(first,0,data.floors-count)
+	var levels: int = data.floors-data.bottom
+	count = levels if window == 0 else mini(window,levels)
+	first = data.bottom if window == 0 else clampi(first,data.bottom,data.floors-count)
 	var min_col: int = data.west-1
 	var frontage_width: int = data.east-data.west+2
 	var dx := plot.size.x/frontage_width
@@ -78,29 +79,30 @@ func update_view():
 
 func toggle_lens():
 	var model = owner_map.data
-	if window == 0 and model.floors > LENS:
+	if window == 0 and model.floors-model.bottom > LENS:
 		window = LENS
 		var floor_id := floori(owner_map.host.board.focus.y/owner_map.host.board.H)
-		first = clampi(floor_id-window/2,0,model.floors-window)
+		first = clampi(floor_id-window/2,model.bottom,model.floors-window)
 	else:
 		window = 0
 	align()
 
 func zoom_floors(pixel: Vector2, closer: bool):
-	var total: int = owner_map.data.floors
+	var model = owner_map.data
+	var total: int = model.floors-model.bottom
 	var at := location(pixel).y
 	var fraction := clampf((at-first)/count,0.0,1.0)
 	var next := maxi(mini(total,4),ceili(count*.5)) if closer else mini(total,count*2)
 	window = next if next < total else 0
-	first = clampi(roundi(at-fraction*next),0,total-next)
+	first = clampi(roundi(at-fraction*next),model.bottom,model.floors-next)
 	align()
 
 func pan_rail(pixel: Vector2):
 	var model = owner_map.data
 	var t := clampf(1.0-(pixel.y-plot.position.y)/plot.size.y,0.0,1.0)
 	var board = owner_map.host.board
-	var f := clampi(floori(t*model.floors),0,model.floors-1)
-	if window > 0: first = clampi(f-window/2,0,model.floors-count)
+	var f := clampi(model.bottom+floori(t*(model.floors-model.bottom)),model.bottom,model.floors-1)
+	if window > 0: first = clampi(f-window/2,model.bottom,model.floors-count)
 	board.goal_focus.y = (f+0.5)*board.H
 	align()
 
@@ -143,7 +145,7 @@ func _gui_input(event: InputEvent):
 					var offset := pos-location(start)
 					board.goal_focus = start_focus+Vector2(offset.x*Plan.TILE,offset.y*board.H)
 				else: board.goal_focus = Vector2(pos.x*Plan.TILE,pos.y*board.H)
-				board.goal_focus = board.goal_focus.clamp(Vector2(Plan.WEST*Plan.TILE,-2),Vector2(Plan.EAST*Plan.TILE,owner_map.data.floors*board.H+6))
+				board.goal_focus = board.goal_focus.clamp(Vector2(Plan.WEST*Plan.TILE,owner_map.data.bottom*board.H-2),Vector2(Plan.EAST*Plan.TILE,owner_map.data.floors*board.H+6))
 		owner_map.update_readout()
 		marks.queue_redraw()
 		accept_event()
@@ -154,14 +156,14 @@ func _draw():
 	var rail := rail_rect()
 	draw_rect(rail,Color("#25383e"))
 	var model = owner_map.data
-	var handle_top: float = rail.end.y-rail.size.y*(first+count)/model.floors
-	var handle_height: float = rail.size.y*count/model.floors
+	var handle_top: float = rail.end.y-rail.size.y*(first-model.bottom+count)/(model.floors-model.bottom)
+	var handle_height: float = rail.size.y*count/(model.floors-model.bottom)
 	draw_rect(Rect2(rail.position.x+3,handle_top,rail.size.x-6,maxf(3.0,handle_height)),Color("#889f9f"))
 	var font := ThemeDB.fallback_font
 	var labels := [first] if count == 1 else [first,first+count-1]
 	for f: int in labels:
 		var y := clampf(map_point(0,f+0.5).y+4,13,size.y-4)
-		draw_string(font,Vector2(0,y),str(f+1),HORIZONTAL_ALIGNMENT_RIGHT,30,13,RULER)
+		draw_string(font,Vector2(0,y),"B%d"%-f if f<0 else str(f+1),HORIZONTAL_ALIGNMENT_RIGHT,30,13,RULER)
 
 func draw_marks():
 	var model = owner_map.data
@@ -178,6 +180,10 @@ func draw_marks():
 		var cell := location(hover)
 		var f := floori(cell.y)
 		if f >= first and f < first+count:
+			if f < 0:
+				var room: Dictionary = model.house.substructure.facility_at(-f,floori(cell.x))
+				if not room.is_empty(): marks.draw_rect(Rect2(grid*Vector2(room.column,f+1),Vector2(grid.x.x*room.width,-grid.y.y)),VIEW,false,1.5)
+				return
 			var unit: int = model.house.layout.room_at(model.house,f,floori(cell.x))
 			if unit >= 0:
 				var col: int = model.house.layout.column_of(unit)
