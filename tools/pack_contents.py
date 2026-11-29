@@ -25,13 +25,29 @@ def contents(path):
     return resources
 
 
+def write_reference(pack, resources, destination):
+    required = {"SlopTower.exe", "SlopTower.pck", "README.txt", "Godot-Licenses.txt"}
+    if {item.name for item in pack.parent.iterdir()} != required:
+        raise ValueError("Unexpected Windows package layout")
+    scenes = [key for key in resources if key.startswith(".godot/exported/") and key.endswith("-station.scn")]
+    if len(scenes) != 1:
+        raise ValueError("Expected exactly one compiled Station House entry scene")
+    files = {name: hashlib.sha256((pack.parent / name).read_bytes()).hexdigest() for name in sorted(required)}
+    manifest = {"files": files, "entry_scene": scenes[0], "resources": dict(sorted(resources.items()))}
+    destination.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("pack", type=Path)
-    parser.add_argument("--expected", type=Path)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--expected", type=Path)
+    mode.add_argument("--write-reference", type=Path)
     args = parser.parse_args()
     hashes = contents(args.pack)
-    if args.expected:
+    if args.write_reference:
+        write_reference(args.pack, hashes, args.write_reference)
+    elif args.expected:
         manifest = json.loads(args.expected.read_text(encoding="utf-8"))
         expected = manifest["resources"]
         # The one-node entry scene is also loaded and checked by Godot in the workflow.

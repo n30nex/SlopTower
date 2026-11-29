@@ -18,6 +18,7 @@ const WALNUT := Color("#654937")
 const ROSE := Color("#b27581")
 const IRON := Color("#405355")
 const STEEL := Color("#91a3a0")
+const STAGE_LAMP := 5
 
 func bake(kind: String, accent: bool, material: Material) -> ArrayMesh:
 	if accent:
@@ -349,6 +350,13 @@ func bandstand():
 	box(-1.79,1.02,-2.00,.51,1.03,.41,INK)
 	for height in [.83,1.21]: disk(-1.79,height,-1.78,.18,.065,IRON)
 	for i in 3: box(1.57+i*.15,1.75,-2.27,.095,2.41,.24,CLAY if i%2==0 else ROSE)
+	# The proscenium and apron share the booking's lamps in this hall's batch.
+	box(0,2.76,-2.49,4.68,.30,.20,INK)
+	box(0,2.60,-2.45,4.69,.035,.24,GOLD,METAL)
+	for i in 7:
+		var x := (i-3)*.66
+		disk(x,2.77,-2.34,.108,.105,PEARL,STAGE_LAMP)
+		box(x,.30,-.12,.32,.066,.085,PEARL,STAGE_LAMP)
 
 func dress(kind: String):
 	# Smaller repeats sit beside existing furnishings in the other free bays.

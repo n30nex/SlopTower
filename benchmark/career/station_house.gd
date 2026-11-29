@@ -18,6 +18,7 @@ const TenantQuery = preload("res://career/tenant_query.gd")
 const Substructure = preload("res://career/substructure.gd")
 const ConcourseTraffic = preload("res://career/concourse_traffic.gd")
 const TransitExchange = preload("res://career/transit_exchange.gd")
+const FourthNight = preload("res://career/fourth_night.gd")
 const LEVELS := Growth.MAX_LEVELS
 const PHASES := ["Morning arrivals", "Lunch at the café", "Back to work", "Evening departures", "Overnight"]
 const DEPARTURES := [420, 705, 795, 1040]
@@ -141,6 +142,8 @@ func set_mode(mode: String):
 		RushHour.setup(self)
 	elif mode == "transit_exchange":
 		TransitExchange.setup(self)
+	elif mode == "fourth_night":
+		FourthNight.setup(self)
 	else: sim = make_transit([])
 
 func units_in_use() -> Array:
@@ -197,6 +200,7 @@ func build_unit(unit: int, kind: String) -> bool:
 	return true
 
 func install_unit(unit: int, kind: String, tiles: int):
+	if kind=="Music Hall": venues.forecasts.clear()
 	layout.remember(unit,tiles)
 	rooms[unit] = kind
 	occupancy[unit] = 0 if kind in ["Hotel","Condo"] else ceili(ROOMS[kind][1] * 0.55)
@@ -218,7 +222,7 @@ func clear_unit(unit: int):
 	rooms[unit] = "Empty"
 	occupancy[unit] = 0
 	operations.dirty[unit] = 0
-	venues.records.erase(unit)
+	venues.forget(self,unit)
 	findings[unit] = "Available to build."
 
 func next_floor_price() -> int:
@@ -582,6 +586,7 @@ func settle():
 			var supplied := utilities.collected(unit,gross)
 			var collected := maintenance.collect(unit,supplied)
 			venues.records[unit].proceeds = collected
+			if kind=="Music Hall": venues.programs.finish(self,unit,venues.records[unit])
 			utility_loss += gross-supplied
 			trade += collected
 			findings[unit] = venues.result(unit)
@@ -670,6 +675,7 @@ func settle():
 	rating = Growth.earned(rating,population,average,operating_net,floors_built)
 	receipt = {"day":day, "rents":rents,"sales":trade,"upkeep":upkeep,"net":net,"quality":average,"unreachable":lost,"population":population}
 	receipt.merge(venue_totals)
+	receipt.merge(venues.programs.totals())
 	receipt.merge(concourse_ledger)
 	maintenance.inspect(self)
 	receipt.merge(maintenance.ledger())
@@ -693,3 +699,4 @@ func settle():
 	clock_minute = DAWN
 	dawn_checkpoint = {}
 	elapsed_ticks = 0
+	venues.programs.legacy_day=false

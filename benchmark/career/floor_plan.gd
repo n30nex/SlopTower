@@ -172,6 +172,7 @@ func street_ready(h) -> bool:
 func blank(h):
 	h.substructure.clear()
 	h.concourse.clear_history()
+	for unit: int in h.venues.programs.halls.keys(): h.venues.forget(h,unit)
 	h.condos.deeds.clear()
 	h.maintenance = h.Maintenance.new()
 	h.rooms.fill("Empty")

@@ -134,3 +134,7 @@ func build_footer():
 	host.rush_scenario_button.tooltip_text = "Give fifth-floor commuters a quicker trip to work"
 	host.transit_scenario_button = ui.button(careers,"Transit exchange",host.open_exchange_scenario)
 	host.transit_scenario_button.tooltip_text = "Restore the passage that links a station and garage to the tower"
+	host.fourth_scenario_button = ui.button(careers,"Fourth night",host.open_fourth_scenario)
+	host.fourth_scenario_button.tooltip_text = "Book the next program in a hall that has played three nights"
+	for control in careers.get_children():
+		if control is Button: control.focus_mode = Control.FOCUS_ALL

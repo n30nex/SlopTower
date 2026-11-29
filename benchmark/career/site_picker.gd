@@ -5,7 +5,8 @@ const OpenHouse = preload("res://career/open_house.gd")
 const ServiceCall = preload("res://career/service_call.gd")
 const RushHour = preload("res://career/rush_hour.gd")
 const TransitExchange = preload("res://career/transit_exchange.gd")
-const MODE_IDS := ["career","creative","example","plot","creative_plot","night_shift","open_house","service_call","rush_hour","transit_exchange"]
+const FourthNight = preload("res://career/fourth_night.gd")
+const MODE_IDS := ["career","creative","example","plot","creative_plot","night_shift","open_house","service_call","rush_hour","transit_exchange","fourth_night"]
 signal chosen(site_id: String)
 var options := OptionButton.new()
 var modes := OptionButton.new()
@@ -31,7 +32,7 @@ func _ready():
 	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	detail.custom_minimum_size = Vector2(480,65)
 	body.add_child(detail)
-	for label_text in ["Career  ·  Take over the existing tower","Creative  ·  Remodel the existing tower","Creative  ·  Explore a populated 220-floor tower","Career  ·  Build on a vacant lot","Creative  ·  Build on a vacant lot","Career  ·  The night shift","Career  ·  Open house","Career  ·  Service call","Career  ·  Rush hour","Career  ·  Transit exchange"]:
+	for label_text in ["Career  ·  Take over the existing tower","Creative  ·  Remodel the existing tower","Creative  ·  Explore a populated 220-floor tower","Career  ·  Build on a vacant lot","Creative  ·  Build on a vacant lot","Career  ·  The night shift","Career  ·  Open house","Career  ·  Service call","Career  ·  Rush hour","Career  ·  Transit exchange","Career  ·  Fourth night"]:
 		modes.add_item(label_text)
 	modes.select(3)
 	modes.add_theme_font_size_override("font_size",18)
@@ -59,6 +60,8 @@ func update_description(index: int):
 		detail.text = RushHour.DESCRIPTION
 	elif mode_id() == "transit_exchange":
 		detail.text = TransitExchange.DESCRIPTION
+	elif mode_id() == "fourth_night":
+		detail.text = FourthNight.DESCRIPTION
 
 func mode_id() -> String:
 	return MODE_IDS[maxi(0,modes.selected)]

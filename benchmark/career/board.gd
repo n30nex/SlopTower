@@ -7,6 +7,7 @@ const Actors = preload("res://career/actors.gd")
 const Plan = preload("res://career/floor_plan.gd")
 const SubgradeArt = preload("res://career/art/subgrade_art.gd")
 const DETAIL_SPAN := 105.0
+const HALL_ROW_SEATS := 10
 const EXPRESS_INK := Color("#63bdaf")
 const BANK_INKS := [Color("#a993d5"),Color("#85b4d5"),Color("#dd977e"),Color("#adc67e")]
 
@@ -322,6 +323,27 @@ func update_visible_geometry():
 				group.detail.queue_free()
 				group.detail = null
 
+static func hall_seat_position(index: int) -> Vector3:
+	var row := index / HALL_ROW_SEATS
+	var place := index % HALL_ROW_SEATS
+	var side := -1.0 if place % 2 == 0 else 1.0
+	var x := side*(1.34+(place/2)*1.12)+(row-1)*.52
+	return Vector3(x,row*.42,.26+row*1.02)
+
+func visible_hall_seats() -> Dictionary:
+	var seats := {}
+	if house.phase != 4 or not house.venues.has_show: return seats
+	var next_by_hall := {}
+	# Keep each invitation's seat as arrivals trickle in and neighbors depart.
+	for person: int in house.venues.destinations:
+		var unit: int = house.venues.destinations[person]
+		var floor_id := Plan.floor_of(unit)
+		if floor_id < visible_low or floor_id > visible_high or house.rooms[unit] != "Music Hall": continue
+		var index: int = next_by_hall.get(unit,0)
+		seats[person] = index
+		next_by_hall[unit] = index+1
+	return seats
+
 func build_detail(group: Dictionary):
 	var detail := Node3D.new()
 	group.detail = detail
@@ -411,13 +433,11 @@ func build_detail(group: Dictionary):
 				box(kit,x+5.69,y+1.21,.78,2.0,.15,1.15,TILE)
 				box(kit,x+5.66,y+1.50,.62,.48,.43,.28,DARK)
 			elif kind=="Music Hall":
-				for row in 2:
-					for col in [-1,0,1]:
-						var sx: float = x+col*2.32
-						var sz := .62+row*1.05
-						box(kit,sx,y+.52,sz,.94,.21,.67,Color("#96585a"))
-						box(kit,sx,y+.80,sz+.28,.94,.47,.16,Color("#96585a"))
-						box(kit,sx,y+.28,sz,.25,.37,.34,DARK)
+				for index in house.Venues.CAPACITY["Music Hall"]:
+					var chair := hall_seat_position(index)
+					box(kit,x+chair.x,y+chair.y+.52,chair.z,.78,.18,.64,Color("#a76768"))
+					box(kit,x+chair.x,y+chair.y+.77,chair.z+.28,.78,.44,.14,Color("#91545b"))
+					box(kit,x+chair.x,y+.28+chair.y*.5,chair.z,.24,.37+chair.y,.34,DARK)
 		room_scale = 1
 		room_origin = house.layout.lift_x()
 		if house.layout.lift_installed and f <= house.layout.lift_top:
@@ -880,6 +900,7 @@ func redraw_traffic(alpha := 1.0, motion_time := 0.0):
 				face = 1.46 if left_to_right==going_up else -1.46
 				action = Actors.IDLE
 			actor(int(trip[0]),action,Vector3(x,y,z),face,true,carried_item(trip))
+	var hall_seats := visible_hall_seats()
 	var seated := PackedInt32Array()
 	seated.resize(house.rooms.size())
 	if house.phase < 0:
@@ -903,6 +924,16 @@ func redraw_traffic(alpha := 1.0, motion_time := 0.0):
 		if house.phase >= 0 and house.get("crew_by_person") != null and house.crew_by_person.has(p):
 			cleaning = house.operations.is_cleaning_staff(house.crew_by_person[p])
 			if not cleaning: sleeping = false
+		if kind == "Music Hall" and not cleaning:
+			if hall_seats.has(p) and house.venues.destinations[p] == unit:
+				var chair := hall_seat_position(hall_seats[p])
+				var scale_x := minf(1.5,house.layout.width(unit)*.25)
+				var on_stage: bool = house.venues.stage_cue(house,unit) >= 0
+				var feet := Vector3(house.layout.center(unit)+chair.x*scale_x,Plan.floor_of(unit)*H+chair.y+.15,chair.z)
+				if on_stage: feet.y += .18
+				var facing := PI+clampf(chair.x*.07,-.4,.4)
+				actor(p,Actors.CONCERT if on_stage else Actors.IDLE,feet,facing)
+			continue
 		var limit := 3 if sleeping else (5 if kind=="Office" else 6)
 		var reserve_last := unit==watched_unit and p<watched_person
 		if not cleaning and seated[unit]>=limit-int(reserve_last): continue
@@ -940,12 +971,6 @@ func redraw_traffic(alpha := 1.0, motion_time := 0.0):
 			z = .60+(seat/3)*.6
 			x += (seat/3)*1.32
 			facing = 2.65 if seat%2==0 else -2.55
-		elif kind=="Music Hall":
-			activity = Actors.CONCERT
-			z = .62+(seat/3)*1.05
-			x = center_x+(seat%3-1)*2.32
-			y += .18
-			facing = PI
 		else:
 			x = center_x+(seat-3.5)*2.42 if seat>=3 else x+1.55
 			z = 1.53 if seat%2==0 else 0.82

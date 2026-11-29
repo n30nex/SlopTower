@@ -10,6 +10,7 @@ const Journey = preload("res://career/journey_details.gd")
 const Desk = preload("res://career/tower_desk.gd")
 const Overview = preload("res://career/tower_overview.gd")
 const TenantQueryPanel = preload("res://career/tenant_query_panel.gd")
+const HallProgramPanel = preload("res://career/hall_program_panel.gd")
 const FloorEntry = preload("res://career/floor_entry.gd")
 const BasementPanel = preload("res://career/basement_panel.gd")
 const TransitExchange = preload("res://career/transit_exchange.gd")
@@ -35,6 +36,7 @@ var ui: UI
 var desk := Desk.new()
 var overview: Overview
 var tenant_query: TenantQueryPanel
+var hall_program: HallProgramPanel
 var dock: PanelContainer
 var map_button: Button
 var manage_button: Button
@@ -42,6 +44,7 @@ var close_inspector_button: Button
 var population: Label
 var rush_scenario_button: Button
 var transit_scenario_button: Button
+var fourth_scenario_button: Button
 var basement_panel: BasementPanel
 var selected_basement := Vector2i.ZERO
 var sizing_dock := false
@@ -153,6 +156,13 @@ var condo_scenario_button: Button
 var service_scenario_button: Button
 var fit_out_options: VBoxContainer
 
+func install_window_shutdown():
+	var scene_tree := get_tree()
+	if scene_tree.current_scene != self or scene_tree.root.has_node("StationWindowShutdown"): return
+	var shutdown := preload("res://career/window_shutdown.gd").new()
+	shutdown.name = "StationWindowShutdown"
+	scene_tree.root.add_child(shutdown)
+
 func _ready():
 	if "--verify" in OS.get_cmdline_user_args():
 		verification = true
@@ -160,6 +170,7 @@ func _ready():
 		print(JSON.stringify({"errors": errors, "passed": errors.is_empty()}))
 		get_tree().quit(0 if errors.is_empty() else 1)
 		return
+	if DisplayServer.get_name() == "Windows": install_window_shutdown.call_deferred()
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--photo=") or arg.begins_with("--visual-check=") or arg == "--starter-tower": start_vacant = false
 	if start_vacant:
@@ -246,6 +257,11 @@ func _ready():
 		var b: Button = ui.button(grid,"%s  $%s" % [kind,House.ROOMS[kind][0]],build_room.bind(kind))
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		room_buttons[kind] = b
+	hall_program = HallProgramPanel.new()
+	bay.add_child(hall_program)
+	hall_program.setup(ui)
+	hall_program.booking_requested.connect(book_hall_program)
+	hall_program.minimum_size_changed.connect(request_dock_size)
 	var rent_row = ui.row(bay)
 	rent_caption = ui.label(rent_row,"Rent",17)
 	ui.spacer(rent_row)
@@ -564,6 +580,10 @@ func open_exchange_scenario():
 	construction.close_palette()
 	site_picker.present_scenario(house.site_id,"transit_exchange")
 
+func open_fourth_scenario():
+	construction.close_palette()
+	site_picker.present_scenario(house.site_id,"fourth_night")
+
 func new_site(site_id: String):
 	var next := House.new(site_id)
 	var mode: String = site_picker.mode_id()
@@ -584,6 +604,9 @@ func new_site(site_id: String):
 		focus_camera()
 	elif mode == "rush_hour":
 		pick(house.layout.anchor(RushHour.OFFICE_FLOOR,RushHour.OFFICE_COLUMN))
+	elif mode == "fourth_night":
+		pick(House.FourthNight.HALL)
+		focus_camera()
 	elif mode == "transit_exchange":
 		inspect_basement(TransitExchange.FOCUS_FLOOR,TransitExchange.FOCUS_COLUMN)
 		# Frame the shared street connection and both arrivals on the opening view.
@@ -743,6 +766,11 @@ func inspect_condo_traveler():
 				inspect_traveler(person)
 				return
 
+func book_hall_program(program: int):
+	if selected_basement.y >= 0 and house.venues.book_program(house,selected,program):
+		board.interior_art.refresh_stages(selected)
+	refresh()
+
 func refresh():
 	var kind: String = house.rooms[selected]
 	var level := Plan.floor_of(selected)
@@ -759,6 +787,7 @@ func refresh():
 	calendar.tooltip_text = "Day %d · %s" % [date_number,house.activity()]
 	unit_name.text = "%s   ·   %s" % [kind,house.layout.address(selected)] if has_lobby else "Vacant lot"
 	var info: String = house.findings[selected]
+	var program: Dictionary = hall_program.refresh(house,selected if selected_basement.y >= 0 else -1)
 	if kind in ["Office","Apartment","Hotel"]:
 		var daily_rate := roundi(House.ROOMS[kind][2] * House.RATE[house.rent[selected]])
 		info = "%d / %d occupied   ·   %d%% satisfied\n$%d per tenant per day\n%s" % [house.occupancy[selected],House.ROOMS[kind][1],house.satisfaction[selected],daily_rate,info]
@@ -767,7 +796,9 @@ func refresh():
 	elif not has_lobby: info = "Drag along the street grid to place your lobby. Its width and position are yours to choose."
 	elif kind == "Empty": info = "Open floor. Use Build to choose the exact footprint, or fit a tenant here."
 	elif kind == "Lobby": info = "Street entrance and transit interchange."
-	elif kind in ["Shop","Music Hall"]: info = house.venue_status(selected)
+	elif kind == "Music Hall" and not program.is_empty():
+		info = "%d seats · %s admission\nDoors %02d:%02d · closes %02d:%02d" % [program.capacity,money(program.ticket_price),House.Venues.DOORS/60,House.Venues.DOORS%60,House.Venues.ENCORE_END/60,House.Venues.ENCORE_END%60]
+	elif kind == "Shop": info = house.venue_status(selected)
 	var utilities = house.utilities
 	var power: String = utilities.unit_status(house,selected)
 	if not power.is_empty(): info += "\n"+power
@@ -784,6 +815,7 @@ func refresh():
 	var condo := kind == "Condo"
 	var owned: bool = condo and house.condos.owned(selected)
 	rent_caption.text = "Asking price" if condo else "Rent"
+	rent_caption.get_parent().visible = kind != "Music Hall"
 	for band in House.PRICES.size():
 		var item: String = House.PRICES[band]
 		if condo: item += "  "+money(house.condos.ASKING[band])
@@ -1466,8 +1498,12 @@ func _process(delta: float):
 			advanced = true
 		if house.phase < 0: debt = 0
 		if advanced: refresh()
-	if house.day != operating_day and house.receipt.get("condo_closings",0)>0:
-		sound.feedback(&"keys")
+	if house.day != operating_day:
+		# Dawn's receipt replaces messages about saving or resuming yesterday.
+		note = ""
+		status_until = 0
+		status_line.text = "   "+house.summary
+		if house.receipt.get("condo_closings",0)>0: sound.feedback(&"keys")
 	draw_scene()
 	update_follow_camera()
 	sound.follow(house,board,delta,paused,skipping)
