@@ -12,7 +12,10 @@ const MAX_BANKS := 3
 const MAX_BANK_CARS := 3
 const BANK_BUILD_COST := 2400
 const BANK_CAR_COST := 2700
-const BANK_SCHEDULES := ["All day","Daytime","Overnight"]
+const BANK_SCHEDULES := ["All day","Daytime","Overnight","Custom hours"]
+const CUSTOM_HOURS := 3
+const CLOCK_STEP := 15
+const DAY_MINUTES := 24 * 60
 const BANK_ACCESS := ["Public","Staff only"]
 const BANK_DAILY_COSTS := [110,75,80]
 const DAY_START := 6 * 60
@@ -32,8 +35,24 @@ func built() -> bool:
 func upkeep() -> int:
 	var total := (DAILY_COST if built() else 0) + escalator_links.count(true) * ESCALATOR_UPKEEP
 	for bank in extra_banks:
-		total += bank.cars * BANK_DAILY_COSTS[bank.schedule]
+		total += bank.cars * car_daily_cost(bank)
 	return total
+
+static func car_daily_cost(bank: Dictionary) -> int:
+	if bank.schedule != CUSTOM_HOURS: return BANK_DAILY_COSTS[bank.schedule]
+	var minutes := posmod(int(bank.closes)-int(bank.opens),DAY_MINUTES)
+	# Crew call-out plus running time. The curve also gives the preset shift tariffs.
+	return 45 + roundi(65.0 * minutes / DAY_MINUTES)
+
+static func clock_label(minute: int) -> String:
+	return "%02d:%02d" % [minute/60,minute%60]
+
+static func hours_label(bank: Dictionary) -> String:
+	match int(bank.schedule):
+		1: return "06:00–17:00"
+		2: return "17:00–06:00"
+		CUSTOM_HOURS: return "%s–%s" % [clock_label(bank.opens),clock_label(bank.closes)]
+	return "All day"
 
 func extra_at(column: int) -> int:
 	for i in extra_banks.size():
@@ -48,11 +67,15 @@ func extra_blocks(column: int, bottom: int, top: int) -> bool:
 
 func bank_active(index: int, minute: int) -> bool:
 	if index < 0 or index >= extra_banks.size(): return false
-	var clock := posmod(minute,24*60)
+	var clock := posmod(minute,DAY_MINUTES)
 	var daytime := clock >= DAY_START and clock < EVENING_START
 	match extra_banks[index].schedule:
 		1: return daytime
 		2: return not daytime
+		CUSTOM_HOURS:
+			var bank := extra_banks[index]
+			if bank.opens < bank.closes: return clock >= bank.opens and clock < bank.closes
+			return clock >= bank.opens or clock < bank.closes
 	return true
 
 func extend_bank(column: int, bottom: int, top: int):
@@ -97,7 +120,26 @@ func add_bank_car(house, index: int) -> bool:
 
 func set_bank_schedule(house, index: int, period: int) -> bool:
 	if not planning_bank(house,index) or period < 0 or period >= BANK_SCHEDULES.size(): return false
-	extra_banks[index].schedule = period
+	var bank := extra_banks[index]
+	if period == CUSTOM_HOURS:
+		# Begin editing at the active shift's old times when switching from a preset.
+		var night: bool = bank.schedule == 2
+		return set_bank_hours(house,index,bank.get("opens",EVENING_START if night else DAY_START),
+			bank.get("closes",DAY_START if night else EVENING_START))
+	bank.schedule = period
+	bank.erase("opens")
+	bank.erase("closes")
+	refresh_planning_service(house)
+	return true
+
+func set_bank_hours(house, index: int, opening: int, closing: int) -> bool:
+	if not planning_bank(house,index) or opening == closing: return false
+	if opening < 0 or closing < 0 or opening >= DAY_MINUTES or closing >= DAY_MINUTES: return false
+	if opening % CLOCK_STEP or closing % CLOCK_STEP: return false
+	var bank := extra_banks[index]
+	bank.schedule = CUSTOM_HOURS
+	bank.opens = opening
+	bank.closes = closing
 	refresh_planning_service(house)
 	return true
 

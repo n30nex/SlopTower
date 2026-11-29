@@ -1,6 +1,7 @@
 extends SceneTree
 ## Exercises the shipping scene through its viewport and real palette buttons.
 const Plan = preload("res://career/floor_plan.gd")
+const Saves = preload("res://career/saves.gd")
 var station
 var failures: Array[String] = []
 var checked := 0
@@ -29,10 +30,11 @@ func mouse(point: Vector2, down: bool, button := MOUSE_BUTTON_LEFT):
 	event.pressed = down
 	root.push_input(event,true)
 
-func key(code: Key):
+func key(code: Key, ctrl := false):
 	for pushed in [true,false]:
 		var event := InputEventKey.new()
 		event.keycode = code
+		event.ctrl_pressed = ctrl
 		event.pressed = pushed
 		root.push_input(event,true)
 
@@ -41,6 +43,13 @@ func click(control: Control):
 	move_pointer(at)
 	mouse(at,true)
 	mouse(at,false)
+
+func select_tool(group: String, kind: String):
+	var builder = station.construction
+	if builder.group != group:
+		click(builder.group_buttons[group])
+		await process_frame
+	click(builder.buttons[kind])
 
 func point(col: int, f: int) -> Vector2:
 	return station.board.camera.unproject_position(Vector3(Plan.world_x(col),(f+.5)*station.board.H,4.06))
@@ -68,15 +77,42 @@ func verify():
 	var builder = station.construction
 	var h = station.house
 	expect(builder.tool=="Lobby" and h.rooms[0]=="Empty" and station.open_button.disabled,"The regular game opens on buildable vacant land")
+	var vacant: Dictionary = Saves.snapshot(h)
 	move_pointer(point(-3,0))
 	await capture("street.png")
 	var cash: int = h.cash
-	stroke(Vector2i(-3,0),Vector2i(0,0))
-	expect(h.rooms[0]=="Lobby" and h.cash==cash-1600 and builder.tool=="Floor","Dragging the street lobby pays once and arms the floor tool")
+	stroke(Vector2i(-3,0),Vector2i(-1,0))
+	expect(h.rooms[0]=="Lobby" and h.layout.width(0)==3 and h.cash==cash-1450 and builder.tool=="Floor",
+		"Dragging the street lobby buys exactly its explicit three-tile width and arms the floor tool")
+	key(KEY_Z,true)
+	h = station.house
+	expect(Saves.snapshot(h)==vacant and builder.tool=="Lobby","Ctrl+Z restores the vacant street and its original budget")
+	move_pointer(point(-3,0))
+	expect(builder.preview.get("left")==-3 and builder.preview.get("right")==1 and builder.preview.get("cost")==1600,
+		"Hovering the vacant street previews the four tiles that a single click buys")
+	stroke(Vector2i(-3,0),Vector2i(-3,0))
+	expect(h.layout.lobby_column==-3 and h.layout.width(0)==4 and h.cash==cash-1600 and builder.tool=="Floor",
+		"One click places a four-tile starter entrance for $1,600")
+	var lobby_only: Dictionary = Saves.snapshot(h)
+	await select_tool("Tenants","Office")
+	move_pointer(point(-3,1))
+	var quote: Dictionary = builder.preview
+	expect(quote.get("ok",false) and quote.get("cost")==3900 and quote.get("tenant_cost")==3200 and quote.get("deck_tiles")==4 and quote.get("storey_cost")==100,
+		"The tenant palette quotes a complete first office and its supporting storey directly above the lobby")
+	expect(station.estimate_note.text.contains("$3,200") and station.estimate_note.text.contains("$150") and station.estimate_note.text.contains("$100") and station.estimate_note.text.contains("$3,900"),
+		"The construction footer itemizes the room, flooring, storey and total before purchase")
+	stroke(Vector2i(-3,1),Vector2i(-3,1))
+	expect(h.cash==int(lobby_only.cash)-3900 and h.floors_built==2 and h.layout.left[1]==-3 and h.layout.right[1]==1 and h.rooms[h.layout.anchor(1,-3)]=="Office",
+		"The paid room and only its four deck tiles appear from one click")
+	click(builder.undo_button)
+	h = station.house
+	expect(Saves.snapshot(h)==lobby_only,"Undo restores the full room and new-storey price, footprint and floor count together")
+	click(builder.undo_button)
+	expect(builder.undo_button.disabled and Saves.snapshot(h)==lobby_only,"Repeating Undo cannot refund a completed transaction twice")
 	stroke(Vector2i(0,0),Vector2i(4,0))
 	stroke(Vector2i(4,1),Vector2i(-3,1))
 	expect(h.floors_built==2 and h.layout.left[1]==-3 and h.layout.right[1]==5,"Reverse-dragging a supported row creates exactly its selected floor")
-	click(builder.buttons["Office"])
+	await select_tool("Tenants","Office")
 	move_pointer(point(1,1))
 	expect(builder.preview.get("ok",false) and builder.preview.get("cost",0)==3200 and builder.preview.right-builder.preview.left==4,"Hover quotes the footprint and price before charging")
 	stroke(Vector2i(1,1),Vector2i(1,1))
@@ -85,14 +121,24 @@ func verify():
 	cash = h.cash
 	stroke(Vector2i(2,1),Vector2i(2,1))
 	expect(not builder.preview.ok and h.cash==cash,"An invalid preview cannot double-charge")
-	click(builder.buttons["Apartment"])
+	await select_tool("Tenants","Apartment")
 	stroke(Vector2i(-3,1),Vector2i(-3,1))
-	click(builder.buttons["Shaft"])
+	await select_tool("Transport","Shaft")
 	stroke(Vector2i(0,0),Vector2i(0,1))
 	expect(h.layout.lift_installed and h.stops[1],"A vertical mouse drag constructs a working shaft")
-	click(builder.buttons["Café"])
+	cash = h.cash
+	stroke(Vector2i(0,1),Vector2i(0,1))
+	expect(not h.stops[1] and h.layout.lift_top==1 and h.cash==cash,"Clicking the built shaft closes just the upper stop for free")
+	stroke(Vector2i(0,1),Vector2i(0,1))
+	expect(h.stops[1] and h.cash==cash-Plan.STOP_COST,"A second shaft click reopens that stop at its posted price")
+	await select_tool("Tenants","Café")
 	stroke(Vector2i(2,0),Vector2i(2,0))
-	click(builder.buttons["Floor"])
+	expect(h.set_rent(office,0),"An ordinary rent adjustment changes the tower after construction")
+	var changed_tower: Dictionary = Saves.snapshot(h)
+	click(builder.undo_button)
+	expect(Saves.snapshot(station.house)==changed_tower and builder.undo_button.disabled,
+		"Undo after a separate management action preserves the newer rent, the paid café and its construction charge")
+	await select_tool("Structure","Floor")
 	move_pointer(point(-3,2))
 	mouse(point(-3,2),true)
 	move_pointer(point(0,2))
@@ -101,18 +147,18 @@ func verify():
 	mouse(point(0,2),false)
 	expect(not builder.panel.visible and h.floors_built==2,"Escape cancels a pending stroke without buying it")
 	key(KEY_B)
-	click(builder.buttons["Remove"])
+	await select_tool("Remove","Remove")
 	stroke(Vector2i(3,1),Vector2i(3,1))
 	expect(h.rooms[office]=="Empty","The bulldozer clears the selected whole room")
 	click(builder.undo_button)
 	h = station.house
 	expect(h.rooms[office]=="Office" and h.layout.lift_column==0,"Undo restores the last paid stroke and its footprint")
-	click(builder.buttons["Floor"])
+	await select_tool("Structure","Floor")
 	mouse(point(0,2),true)
-	var dock_point: Vector2 = station.unit_name.get_global_rect().get_center()
+	var dock_point: Vector2 = builder.inspect_button.get_global_rect().get_center()
 	move_pointer(dock_point)
 	mouse(dock_point,false)
-	expect(h.floors_built==2,"Releasing over the inspector cancels the gesture")
+	expect(h.floors_built==2,"Releasing over the permanent tool shelf cancels the gesture")
 	key(KEY_ESCAPE)
 	stroke(Vector2i(3,1),Vector2i(3,1))
 	expect(station.selected==office and station.unit_name.text.contains("Office"),"Inspect mode selects the new room by clicking its frontage")

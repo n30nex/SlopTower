@@ -141,7 +141,15 @@ static func read_banks(h, values) -> bool:
 			elif row.stops[f]: return false
 			stops[f] = row.stops[f]
 		columns[col] = true
-		restored.append({"column":col,"bottom":bottom,"top":top,"stops":stops,"cars":int(row.cars),"schedule":int(row.schedule),"access":int(row.get("access",0))})
+		var bank := {"column":col,"bottom":bottom,"top":top,"stops":stops,"cars":int(row.cars),
+			"schedule":int(row.schedule),"access":int(row.get("access",0))}
+		if bank.schedule == House.Transport.CUSTOM_HOURS:
+			for key in ["opens","closes"]:
+				if not integer(row.get(key),0,House.Transport.DAY_MINUTES-1): return false
+				bank[key] = int(row[key])
+				if bank[key] % House.Transport.CLOCK_STEP != 0: return false
+			if bank.opens == bank.closes: return false
+		restored.append(bank)
 	h.transport.extra_banks = restored
 	return true
 

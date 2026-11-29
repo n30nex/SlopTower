@@ -7,6 +7,10 @@ const Saves = preload("res://career/saves.gd")
 const Sites = preload("res://career/sites.gd")
 const SitePicker = preload("res://career/site_picker.gd")
 const Journey = preload("res://career/journey_details.gd")
+const Desk = preload("res://career/tower_desk.gd")
+const Overview = preload("res://career/tower_overview.gd")
+const TenantQueryPanel = preload("res://career/tenant_query_panel.gd")
+const RushHour = preload("res://career/rush_hour.gd")
 const Construction = preload("res://career/construction.gd")
 const Plan = preload("res://career/floor_plan.gd")
 const LiftDiagram = preload("res://career/lift_diagram.gd")
@@ -25,6 +29,16 @@ const GALLERY := [
 var house = House.new()
 var board: Board
 var ui: UI
+var desk := Desk.new()
+var overview: Overview
+var tenant_query: TenantQueryPanel
+var dock: PanelContainer
+var map_button: Button
+var manage_button: Button
+var close_inspector_button: Button
+var population: Label
+var rush_scenario_button: Button
+var sizing_dock := false
 var treasury: Label
 var calendar: Label
 var unit_name: Label
@@ -68,6 +82,8 @@ var next_button: Button
 var express_button: Button
 var inspector_tabs: TabContainer
 var traveler_button: Button
+var track_button: Button
+var followed_person := -1
 var traveler_details: Label
 var crew_label: Label
 var crew_down: Button
@@ -124,8 +140,6 @@ var floor_picker: SpinBox
 var construction: Construction
 var start_vacant := true
 var bay_actions: VBoxContainer
-var plan_details: VBoxContainer
-var plan_size: Label
 var estimate: Label
 var estimate_note: Label
 var scenario_button: Button
@@ -150,6 +164,7 @@ func _ready():
 	price = OptionButton.new()
 	add_child(board)
 	board.setup(house)
+	board.camera_navigated.connect(stop_following)
 	sound = TowerSound.new()
 	add_child(sound)
 	settings = PresentationSettings.new()
@@ -160,46 +175,14 @@ func _ready():
 	ui.add_child(root)
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var top := PanelContainer.new()
-	root.add_child(top)
-	top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-	top.offset_bottom = 68
-	top.add_theme_stylebox_override("panel",ui.skin(UI.PANEL,UI.LINE,0))
-	var bar = ui.row(top,20)
-	ui.label(bar,"  SLOP TOWER",30)
-	site_label = ui.label(bar,"Station House",22,UI.MINT)
-	ui.spacer(bar)
-	calendar = ui.label(bar,"",20)
-	ui.spacer(bar)
-	treasury = ui.label(bar,"",22,UI.MINT)
-	settings_button = ui.button(bar,"Settings",settings.present)
-	settings_button.tooltip_text = "Graphics, camera movement and sound"
-	bar.add_theme_constant_override("separation",12)
-	var camera_panel := PanelContainer.new()
-	root.add_child(camera_panel)
-	camera_panel.position = Vector2(20,86)
-	camera_panel.add_theme_stylebox_override("panel",ui.skin(UI.PANEL,UI.LINE,6))
-	var camera_tools = ui.row(camera_panel,6)
-	ui.button(camera_tools,"Fit",fit_camera).tooltip_text = "Frame the whole building  ·  Home"
-	ui.button(camera_tools,"Focus",focus_camera).tooltip_text = "Inspect the selected bay  ·  F or double-click"
-	ui.button(camera_tools,"−",button_zoom.bind(1.25)).tooltip_text = "Zoom out  ·  wheel down"
-	ui.button(camera_tools,"+",button_zoom.bind(0.8)).tooltip_text = "Zoom in  ·  wheel up"
-	ui.label(camera_tools,"Floor",16,UI.MUTED)
-	floor_picker = SpinBox.new()
-	floor_picker.min_value = 1
-	floor_picker.step = 1
-	floor_picker.custom_minimum_size.x = 80
-	floor_picker.tooltip_text = "Enter a floor number  ·  Ctrl+G"
-	camera_tools.add_child(floor_picker)
-	floor_picker.get_line_edit().text_submitted.connect(func(_text): focus_floor.call_deferred())
-	ui.button(camera_tools,"Go",focus_floor).tooltip_text = "Focus this floor  ·  Page Up / Page Down to step floors"
-	var dock := PanelContainer.new()
+	desk.setup(self,root)
+	dock = PanelContainer.new()
 	root.add_child(dock)
-	dock.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT)
-	dock.offset_left = -376
-	dock.offset_right = -22
-	dock.offset_top = -394
-	dock.offset_bottom = 394
+	dock.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	dock.offset_left = -413
+	dock.offset_right = -16
+	dock.offset_top = 146
+	dock.offset_bottom = 790
 	dock.add_theme_stylebox_override("panel",ui.skin(UI.PANEL,UI.LINE,8))
 	var margin := MarginContainer.new()
 	for side in ["left","right","top","bottom"]:
@@ -208,10 +191,15 @@ func _ready():
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation",8)
 	margin.add_child(v)
-	unit_name = ui.label(v,"",28)
+	var title_row: HBoxContainer = ui.row(v,6)
+	unit_name = ui.label(title_row,"",24)
+	unit_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	unit_name.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	close_inspector_button = ui.button(title_row,"Close",set_inspector_visible.bind(false))
+	close_inspector_button.tooltip_text = "Close inspector  [Esc]"
 	unit_data = ui.label(v,"",17,UI.MUTED)
 	unit_data.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	unit_data.custom_minimum_size.y = 84
+	unit_data.custom_minimum_size.y = 44
 	ui.rule(v)
 	inspector_tabs = TabContainer.new()
 	var tabs := inspector_tabs
@@ -225,21 +213,6 @@ func _ready():
 	var tower := make_tab(tabs,"Tower")
 	var accounts := make_tab(tabs,"Accounts")
 	bay_actions = VBoxContainer.new()
-	plan_details = VBoxContainer.new()
-	bay.add_child(plan_details)
-	plan_details.add_theme_constant_override("separation",10)
-	ui.label(plan_details,"Site plan",17,UI.MINT)
-	plan_size = ui.label(plan_details,"",18)
-	ui.rule(plan_details)
-	estimate = ui.label(plan_details,"",19,UI.MINT)
-	estimate_note = ui.label(plan_details,"",16,UI.MUTED)
-	estimate_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	scenario_button = ui.button(plan_details,"Play The night shift…",open_hotel_scenario)
-	scenario_button.tooltip_text = "Start with a working tower and a hotel that needs an evening lift"
-	condo_scenario_button = ui.button(plan_details,"Play Open house…",open_condo_scenario)
-	condo_scenario_button.tooltip_text = "Prepare a fifth-floor home for a buyer's viewing"
-	service_scenario_button = ui.button(plan_details,"Play Service call…",open_service_scenario)
-	service_scenario_button.tooltip_text = "Restore a mechanical fault in an occupied office"
 	bay.add_child(bay_actions)
 	bay_actions.add_theme_constant_override("separation",10)
 	bay = bay_actions
@@ -274,6 +247,9 @@ func _ready():
 	property_terms = ui.label(bay,"",16,UI.MUTED)
 	property_terms.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	property_traveler_button = ui.button(bay,"Inspect homebuyer",inspect_condo_traveler)
+	tenant_query = TenantQueryPanel.new()
+	bay.add_child(tenant_query)
+	tenant_query.traveler_chosen.connect(follow_traveler)
 	buyback_dialog = ConfirmationDialog.new()
 	buyback_dialog.title = "Buy back this home?"
 	buyback_dialog.ok_button_text = "Buy back home"
@@ -292,6 +268,7 @@ func _ready():
 	lift_diagram = LiftDiagram.new()
 	add_child(lift_diagram)
 	lift_diagram.floor_chosen.connect(show_bank_floor)
+	lift_diagram.connect("service_changed",func(): construction.undo_state.clear(); refresh())
 	diagram_button = ui.button(bank_row,"Service map",open_lift_diagram)
 	diagram_button.tooltip_text = "See every bank, transfer and open stop. Select a floor to inspect it."
 	service = ui.label(transit,"",17,UI.MINT)
@@ -301,7 +278,7 @@ func _ready():
 	bank_schedule = OptionButton.new()
 	bank_schedule.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bank_schedule.add_theme_font_size_override("font_size",16)
-	for hours in ["All day","Day  06:00–17:00","Night  17:00–06:00"]: bank_schedule.add_item(hours)
+	for hours in ["All day","Day  06:00–17:00","Night  17:00–06:00","Custom hours"]: bank_schedule.add_item(hours)
 	bank_schedule.tooltip_text = "Hours apply to new departures. Travelers already on their way finish their trips."
 	bank_schedule_row.add_child(bank_schedule)
 	bank_schedule.item_selected.connect(change_bank_schedule)
@@ -319,8 +296,12 @@ func _ready():
 	escalator_button = ui.button(transit,"",edit_escalator)
 	escalator_button.tooltip_text = "Connect the selected floor to the floor below with a pair of public escalators"
 	express_button = ui.button(transit,"Express service",edit_express)
-	traveler_button = ui.button(transit,"Inspect traveler",inspect_next_traveler)
+	var traveler_row: HBoxContainer = ui.row(transit,5)
+	traveler_button = ui.button(traveler_row,"Inspect traveler",inspect_next_traveler)
+	traveler_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	traveler_button.tooltip_text = "Cycle through travelers with I or click a person in the tower"
+	track_button = ui.button(traveler_row,"Follow",toggle_tracking)
+	track_button.tooltip_text = "Keep the camera on this person through the tower. Pan or zoom to release it."
 	traveler_details = ui.label(transit,"",16,UI.MUTED)
 	traveler_details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	deck_button = ui.button(tower,"Build next floor  $1,300",buy_floor)
@@ -375,38 +356,17 @@ func _ready():
 	credit_actions = ui.row(accounts,6)
 	draw_button = ui.button(credit_actions,"Draw $10,000",draw_credit)
 	repay_button = ui.button(credit_actions,"Repay $10,000",repay_credit)
-	ui.rule(v)
-	var time_row = ui.row(v,6)
-	open_button = ui.button(time_row,"Open day",clock_action)
-	open_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	open_button.tooltip_text = "Open the day, pause or resume  ·  Space"
-	speed_button = ui.button(time_row,"1×",change_speed)
-	speed_button.tooltip_text = "Change speed  ·  1, 2, 4 or 8"
-	next_button = ui.button(time_row,"Next period",next_period)
-	next_button.tooltip_text = "Run every trip up to the next departure period  ·  N"
-	var saves = ui.row(v,5)
-	slot = OptionButton.new()
-	slot.add_item("Slot A")
-	slot.add_item("Slot B")
-	saves.add_child(slot)
-	save_button = ui.button(saves,"Save",save_tower)
-	load_button = ui.button(saves,"Load",load_tower)
-	ui.button(saves,"Folder",open_folder)
-	var foot := PanelContainer.new()
-	root.add_child(foot)
-	foot.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	foot.offset_top = -60
-	foot.add_theme_stylebox_override("panel",ui.skin(UI.PANEL,UI.LINE,0))
-	var footer = ui.row(foot)
-	status_line = ui.label(footer,"",18,UI.MINT)
-	status_line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	status_line.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	ui.label(footer,"B Build   ·   Middle drag / WASD pan   ·   Wheel zoom   ·   F11 full screen  ",15,UI.MUTED)
+	desk.build_footer()
+	overview = Overview.new()
+	overview.setup(self,root)
+	overview.map_toggled.connect(on_map_toggled)
 	construction = Construction.new()
-	construction.setup(self,root,camera_tools)
-	tabs.tab_changed.connect(func(_index): refresh())
+	construction.setup(self,root,desk.shelf_tools)
+	desk.add_utilities()
+	tabs.tab_changed.connect(on_inspector_tab)
+	set_inspector_visible(not start_vacant)
 	if start_vacant: construction.choose("Lobby")
-	pick(selected)
+	pick(selected,false)
 	get_viewport().size_changed.connect(resize_camera)
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--visual-check="):
@@ -431,6 +391,7 @@ func make_tab(tabs: TabContainer, caption: String) -> VBoxContainer:
 	contents.add_theme_constant_override("separation",7)
 	contents.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(contents)
+	contents.minimum_size_changed.connect(request_dock_size)
 	return contents
 
 func take_photo():
@@ -524,6 +485,45 @@ func advance_gallery():
 	print(JSON.stringify(report))
 	get_tree().quit(0 if complete else 1)
 
+func set_inspector_visible(show_panel: bool):
+	if not show_panel: stop_following()
+	dock.visible = show_panel
+	board.view_bias = 0.105 if show_panel else 0.0
+	board.apply_camera()
+	if show_panel: request_dock_size()
+
+func request_dock_size():
+	if sizing_dock or not dock.visible: return
+	sizing_dock = true
+	get_tree().process_frame.connect(size_inspector,CONNECT_ONE_SHOT)
+
+func on_inspector_tab(index: int):
+	if index != 0: dock.offset_bottom = get_viewport().get_visible_rect().size.y-82
+	refresh()
+
+func size_inspector():
+	sizing_dock = false
+	if not dock.visible: return
+	var view_height := get_viewport().get_visible_rect().size.y
+	if inspector_tabs.current_tab != 0:
+		dock.offset_bottom = view_height-82
+		return
+	var scroll := inspector_tabs.get_current_tab_control() as ScrollContainer
+	var body := scroll.get_child(0) as VBoxContainer
+	var header := scroll.get_global_rect().position.y-dock.get_global_rect().position.y
+	var wanted := header+body.get_combined_minimum_size().y+30
+	dock.offset_bottom = dock.offset_top+clampf(wanted,330.0,view_height-dock.offset_top-82.0)
+
+func open_management():
+	construction.close_palette()
+	inspector_tabs.current_tab = 2
+	set_inspector_visible(true)
+	refresh()
+
+func on_map_toggled(open: bool):
+	if is_instance_valid(map_button): ui.set_selected(map_button,open)
+	if is_instance_valid(desk.scenario_strip): desk.scenario_strip.visible = not open and not house.layout.street_ready(house)
+
 func choose_site():
 	if is_instance_valid(site_picker):
 		construction.close_palette()
@@ -540,6 +540,10 @@ func open_condo_scenario():
 func open_service_scenario():
 	construction.close_palette()
 	site_picker.present_scenario(house.site_id,"service_call")
+
+func open_rush_scenario():
+	construction.close_palette()
+	site_picker.present_scenario(house.site_id,"rush_hour")
 
 func new_site(site_id: String):
 	var next := House.new(site_id)
@@ -559,13 +563,19 @@ func new_site(site_id: String):
 	elif mode == "service_call":
 		pick(house.layout.anchor(House.ServiceCall.OFFICE_FLOOR,House.ServiceCall.OFFICE_COLUMN))
 		focus_camera()
+	elif mode == "rush_hour":
+		pick(house.layout.anchor(RushHour.OFFICE_FLOOR,RushHour.OFFICE_COLUMN))
 	if not house.layout.street_ready(house): construction.choose("Lobby")
 	refresh()
 
 func replace_house(next, reframe: bool):
+	stop_following()
 	var previous_floor := Plan.floor_of(selected)
 	var previous_col: int = house.layout.column_of(selected)
 	house = next
+	if reframe:
+		overview.close_map()
+		set_inspector_visible(house.layout.street_ready(house))
 	listed_work_orders.clear()
 	work_order_picker.clear()
 	for tab in inspector_tabs.get_tab_count():
@@ -585,11 +595,16 @@ func replace_house(next, reframe: bool):
 	board.watched_person = -1
 	board.highlight(selected)
 	board.rebuild()
-	if reframe: board.fit_tower(true)
+	if reframe:
+		board.fit_tower(true)
+		overview.set_mode(0)
 	sync_floor_picker()
 	draw_scene()
 
-func pick(unit: int):
+func pick(unit: int, show_inspector := true):
+	if unit < 0 or unit >= house.rooms.size(): return
+	stop_following()
+	if show_inspector: set_inspector_visible(true)
 	selected = unit
 	board.highlight(unit)
 	sync_floor_picker()
@@ -604,10 +619,36 @@ func inspect_next_traveler():
 	if person >= 0: inspect_traveler(person)
 
 func inspect_traveler(person: int):
+	stop_following()
+	set_inspector_visible(true)
 	board.watched_person = person
 	inspector_tabs.current_tab = 1
 	refresh()
 	inspector_tabs.get_tab_control(1).call_deferred("ensure_control_visible",traveler_details)
+
+func follow_traveler(person: int):
+	if house.phase < 0 or person < 0 or person >= house.current_unit.size(): return
+	inspect_traveler(person)
+	followed_person = person
+	track_button.text = "Release camera"
+	board.goal_span = 13.0
+	draw_scene()
+	update_follow_camera()
+
+func toggle_tracking():
+	if followed_person >= 0: stop_following()
+	elif board.watched_person >= 0: follow_traveler(board.watched_person)
+
+func stop_following():
+	followed_person = -1
+	if is_instance_valid(track_button): track_button.text = "Follow"
+
+func update_follow_camera():
+	if followed_person < 0: return
+	if house.phase < 0 or followed_person >= house.current_unit.size():
+		stop_following()
+		return
+	board.goal_focus = board.traveler_target(followed_person,clampf(debt,0,1))
 
 func manage_repair_crew():
 	inspector_tabs.current_tab = 2
@@ -656,11 +697,15 @@ func refresh():
 	var level := Plan.floor_of(selected)
 	var planning: bool = house.phase < 0
 	var has_lobby: bool = house.layout.street_ready(house)
-	treasury.text = "Unlimited build budget    " if house.creative else money(house.cash)+"    "
+	treasury.text = "Unlimited" if house.creative else money(house.cash)
+	var occupants := 0
+	for unit: int in house.units_in_use(): occupants += house.occupancy[unit]
+	population.text = str(occupants)
 	var minute: int = floori(display_minute()) % 1440
 	var date_number: int = house.day + int(not planning and house.clock_minute >= 1440)
 	site_label.text = Sites.title(house.site_id)
-	calendar.text = "%s   ·   %s   %02d:%02d   ·   Day %d   ·   %s" % [Sites.season(date_number),Sites.weekday(date_number),minute/60,minute%60,date_number,house.activity()]
+	calendar.text = "%02d:%02d   %s · %s · Day %d" % [minute/60,minute%60,Sites.weekday(date_number),Sites.season(date_number),date_number]
+	calendar.tooltip_text = "Day %d · %s" % [date_number,house.activity()]
 	unit_name.text = "%s   ·   %s" % [kind,house.layout.address(selected)] if has_lobby else "Vacant lot"
 	var info: String = house.findings[selected]
 	if kind in ["Office","Apartment","Hotel"]:
@@ -676,6 +721,7 @@ func refresh():
 	var power: String = utilities.unit_status(house,selected)
 	if not power.is_empty(): info += "\n"+power
 	unit_data.text = info
+	tenant_query.refresh(house,selected)
 	fit_out_options.visible = kind == "Empty"
 	update_maintenance(planning)
 	for key: String in room_buttons:
@@ -731,8 +777,11 @@ func refresh():
 	express_button.text = transport.action_text(level)
 	if house.creative: express_button.text = express_button.text.get_slice("  $",0)
 	express_button.disabled = not planning or not transport.can_edit(house,level)
-	if planning: board.watched_person = -1
+	if planning:
+		board.watched_person = -1
+		stop_following()
 	traveler_button.disabled = planning or ((not house.cohort_started or house.trips.is_empty()) and board.visible_people.is_empty())
+	track_button.disabled = planning or board.watched_person < 0
 	traveler_details.text = Journey.describe(house,board.watched_person)
 	var operations = house.operations
 	crew_label.text = "%d housekeepers   ·   $%d each per hotel day" % [operations.crew,operations.WAGE]
@@ -756,6 +805,7 @@ func refresh():
 	if is_instance_valid(construction):
 		construction.refresh()
 		update_plan_details(construction.panel.visible,construction.preview)
+	request_dock_size()
 
 func update_maintenance(planning: bool):
 	var maintenance = house.maintenance
@@ -822,6 +872,7 @@ func update_bank_controls(level: int, planning: bool):
 		cars = bank.cars
 		stop_open = bank.stops[level]
 		bank_schedule.select(bank.schedule)
+		bank_schedule.tooltip_text = transport.hours_label(bank)
 		bank_schedule.disabled = not planning
 		bank_access.select(bank.get("access",0))
 		bank_access.disabled = not planning
@@ -829,7 +880,7 @@ func update_bank_controls(level: int, planning: bool):
 		stop_button.disabled = not planning or not served or not (stop_open or house.can_afford(transport.STOP_COST))
 		car_button.disabled = not planning or cars >= transport.MAX_BANK_CARS or not house.can_afford(transport.BANK_CAR_COST)
 		var shift := "On shift" if transport.bank_active(index,house.clock_minute) else "Off shift"
-		extra_info = "\nF%d–F%d · %s · %s/day" % [int(bank.bottom)+1,int(bank.top)+1,shift,money(cars*transport.BANK_DAILY_COSTS[bank.schedule])]
+		extra_info = "\nF%d–F%d · %s · %s/day" % [int(bank.bottom)+1,int(bank.top)+1,shift,money(cars*transport.car_daily_cost(bank))]
 	var public_stops := int(house.layout.lift_installed and house.stops[level])+int(transport.express_stops[level])
 	var crew_stops := 0
 	for i in transport.extra_banks.size():
@@ -862,21 +913,30 @@ func show_bank_floor(f: int, bank_column: int):
 	board.goal_span = 16.0
 
 func inspect_bank_at(point: Vector2) -> bool:
-	if house.transport.extra_banks.is_empty() or not board.light_detail: return false
 	var origin := board.camera.project_ray_origin(point)
 	var ray := board.camera.project_ray_normal(point)
-	var at := origin+ray*((-1.17-origin.z)/ray.z)
+	var face := -1.17 if board.light_detail else 3.24
+	var at := origin+ray*((face-origin.z)/ray.z)
 	var f := floori(at.y/board.H)
 	if f < 0 or f >= house.floors_built: return false
 	var col := floori(at.x/Plan.TILE)
 	var index: int = house.transport.extra_at(col)
-	if index < 0: return false
-	var bank: Dictionary = house.transport.extra_banks[index]
-	if f < bank.bottom or f > bank.top or absf(at.x-Plan.world_x(col)) > .65+.52*(int(bank.cars)-1): return false
-	selected_bank_column = col
+	var key: int
+	if index >= 0:
+		var bank: Dictionary = house.transport.extra_banks[index]
+		if f < bank.bottom or f > bank.top or absf(at.x-Plan.world_x(col)) > .72+.52*(int(bank.cars)-1): return false
+		key = col
+	elif house.layout.lift_installed and f <= house.layout.lift_top and absf(at.x-house.layout.lift_x()) <= 1.45:
+		key = Plan.DEFAULT_COLUMN
+	elif f <= house.transport.express_stops.rfind(true) and absf(at.x-house.layout.express_x()) <= .75:
+		key = LiftDiagram.EXPRESS
+	else: return false
+	var unit: int = house.layout.select_at(house,f,clampi(col,house.layout.left[f],house.layout.right[f]-1))
+	if unit < 0: return false
+	selected_bank_column = key
 	board.watched_person = -1
 	inspector_tabs.current_tab = 1
-	pick(house.layout.select_at(house,f,col))
+	pick(unit)
 	return true
 
 func choose_bank(item: int):
@@ -887,9 +947,10 @@ func choose_bank(item: int):
 func change_bank_schedule(period: int):
 	var index: int = house.transport.extra_at(selected_bank_column)
 	if index >= 0 and house.transport.set_bank_schedule(house,index,period):
-		note = "Lift bank at lot %d now runs %s." % [selected_bank_column-Plan.WEST+1,["all day","06:00–17:00","17:00–06:00"][period]]
+		note = "Lift bank at lot %d now runs %s." % [selected_bank_column-Plan.WEST+1,house.transport.hours_label(house.transport.extra_banks[index])]
 		sound.feedback(&"confirm")
 		board.rebuild()
+		if period == 3: open_lift_diagram()
 	refresh()
 
 func change_bank_access(access: int):
@@ -901,28 +962,42 @@ func change_bank_access(access: int):
 	refresh()
 
 func update_plan_details(active: bool, q: Dictionary):
-	bay_actions.visible = not active
-	plan_details.visible = active
-	if not active: return
-	scenario_button.visible = not house.layout.street_ready(house)
-	condo_scenario_button.visible = scenario_button.visible
-	service_scenario_button.visible = scenario_button.visible
-	var floors: int = house.floors_built if house.layout.street_ready(house) else 0
-	var width: int = house.layout.right[0]-house.layout.left[0]
-	plan_size.text = "Street frontage   %d / %d tiles\nHeight   %d / %d floors" % [width,Plan.EAST-Plan.WEST,floors,house.floor_limit()]
+	if not is_instance_valid(estimate): return
+	var has_lobby: bool = house.layout.street_ready(house)
+	desk.scenario_strip.visible = not has_lobby and (not is_instance_valid(overview) or not overview.is_open())
+	estimate.add_theme_color_override("font_color",ui.MINT)
+	if not active:
+		estimate.text = "Inspect" if house.phase < 0 else "Operations"
+		estimate_note.text = "Click a room, lift or traveler to inspect."
+		return
 	if q.is_empty():
-		estimate.text = "Placement estimate"
-		estimate_note.text = "Point at the site to see the footprint and cost."
+		estimate.text = construction.tool
+		if construction.tool.is_empty():
+			estimate.text = construction.group
+			estimate_note.text = construction.hint.text
+		elif Plan.WIDTH.has(construction.tool):
+			estimate_note.text = "%d tiles  ·  %s per unit  ·  Supported floor is included in the placement quote." % [Plan.WIDTH[construction.tool],money(house.ROOMS[construction.tool][0])]
+		else:
+			estimate_note.text = construction.HINTS.get(construction.tool,"")
 		return
 	estimate.text = construction.caption(q)
-	var lines := PackedStringArray()
-	if q.ok or q.cost>0:
-		if house.creative: lines.append("Creative budget")
-		else:
-			lines.append("Construction   "+money(q.cost))
-			lines.append("Cash after build   "+money(house.cash-q.cost))
-	if not q.ok: lines.append(q.reason)
-	estimate_note.text = "\n".join(lines)
+	var pieces := PackedStringArray()
+	if not q.ok:
+		estimate.add_theme_color_override("font_color",construction.BAD)
+		pieces.append(q.reason)
+	if q.tool == "Lobby" and q.get("lobby_cost",0) > 0:
+		pieces.append("Entrance "+money(q.lobby_cost))
+		pieces.append("Floor %d × %s" % [q.get("deck_tiles",0),money(Plan.FLOOR_COST)])
+	if Plan.WIDTH.has(q.tool):
+		pieces.append("%d tiles" % (q.right-q.left))
+		if q.get("tenant_cost",0) > 0: pieces.append("Rooms "+money(q.tenant_cost))
+		if q.get("deck_tiles",0) > 0:
+			pieces.append("Floor %d × %s" % [q.deck_tiles,money(Plan.FLOOR_COST)])
+		if q.get("storey_cost",0) > 0: pieces.append("New storey "+money(q.storey_cost))
+	if q.ok or q.cost > 0:
+		pieces.append("Creative budget" if house.creative else "Total "+money(q.cost))
+		if q.ok and q.cost > 0 and not house.creative: pieces.append("After "+money(house.cash-q.cost))
+	estimate_note.text = "  ·  ".join(pieces)
 
 func money(value: int) -> String:
 	return House.money(value)
@@ -1171,16 +1246,18 @@ func select_floor(floor_index: int):
 
 func button_zoom(factor: float):
 	var canvas := get_viewport().get_visible_rect().size
-	board.zoom_at(canvas*Vector2(0.385,0.5),factor)
+	board.zoom_at(canvas*Vector2(0.5-board.view_bias,0.5),factor)
 
 func resize_camera():
 	if is_instance_valid(board): board.apply_camera()
+	if is_instance_valid(dock): request_dock_size()
 
 func slot_file() -> String:
 	return save_directory.path_join("tower-%s.json" % ("a" if slot.selected == 0 else "b"))
 
 func saved_view() -> Dictionary:
 	return {"unit":selected,"bank":selected_bank_column,"person":board.watched_person,"tab":inspector_tabs.current_tab,
+		"inspector":dock.visible,"map_mode":overview.get_mode(),"map_open":overview.is_open(),"follow":followed_person,
 		"x":board.focus.x,"y":board.focus.y,"span":board.span,"speed":speed,"motion":motion_time,"subtick":debt}
 
 func view_number(view: Dictionary, key: String, fallback: float) -> float:
@@ -1207,7 +1284,13 @@ func resume_view(view: Dictionary):
 	board.span = clampf(view_number(view,"span",board.span),7.5,maxf((Plan.EAST-Plan.WEST)*Plan.TILE,house.floors_built*board.H*1.42+12))
 	board.goal_focus = board.focus
 	board.goal_span = board.span
-	board.apply_camera()
+	set_inspector_visible(view.get("inspector",house.layout.street_ready(house)) == true)
+	var tracked := int(view_number(view,"follow",-1))
+	if dock.visible and tracked >= 0 and tracked == board.watched_person:
+		followed_person = tracked
+		track_button.text = "Release camera"
+	overview.set_mode(int(view_number(view,"map_mode",0)))
+	if view.get("map_open",false) == true: overview.toggle_map()
 	if house.phase>=0:
 		debt = clampf(view_number(view,"subtick",0),0,.999999)
 		motion_time = clampf(view_number(view,"motion",float(house.elapsed_ticks)/TICKS_PER_SECOND),0,100000)
@@ -1250,6 +1333,7 @@ func _process(delta: float):
 			int(Input.is_physical_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) - int(Input.is_physical_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)),
 			int(Input.is_physical_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)) - int(Input.is_physical_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)))
 		if direction != Vector2.ZERO:
+			stop_following()
 			board.goal_focus += direction.normalized()*board.goal_span*minf(delta,0.1)*0.75
 	var was_moving: bool = board.focus.distance_squared_to(board.goal_focus)>.000001 or absf(board.span-board.goal_span)>.0001
 	board.camera_step(delta if settings.smooth_camera else 2.0)
@@ -1274,6 +1358,7 @@ func _process(delta: float):
 	if house.day != operating_day and house.receipt.get("condo_closings",0)>0:
 		sound.feedback(&"keys")
 	draw_scene()
+	update_follow_camera()
 	sound.follow(house,board,delta,paused,skipping)
 
 func _input(event: InputEvent):
@@ -1308,7 +1393,10 @@ func _input(event: InputEvent):
 				inspect_traveler(person)
 			elif not inspect_bank_at(event.position):
 				var unit: int = board.pick_unit(event.position)
-				if unit >= 0: pick(unit)
+				if unit >= 0:
+					board.watched_person = -1
+					inspector_tabs.current_tab = 0
+					pick(unit)
 		drag_button = MOUSE_BUTTON_NONE
 		dragged = false
 		skip_click = false
@@ -1324,6 +1412,7 @@ func _notification(what: int):
 func _unhandled_input(event: InputEvent):
 	if verification or not is_instance_valid(board) or photo_count >= 0 or site_picker.visible or lift_diagram.visible or settings.visible or buyback_dialog.visible: return
 	if event is InputEventMouseButton and event.pressed:
+		if construction.over_controls(event.position): return
 		match event.button_index:
 			MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
 				var steps: float = event.factor if event.factor > 0 else 1.0
@@ -1352,6 +1441,11 @@ func _unhandled_input(event: InputEvent):
 		board.pan_pixels(event.position,event.position-event.delta*18)
 	elif event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
+			KEY_ESCAPE:
+				if overview.is_open(): overview.close_map()
+				elif dock.visible: set_inspector_visible(false)
+				else: return
+			KEY_M: overview.toggle_map()
 			KEY_B: construction.toggle_palette()
 			KEY_Z:
 				if not event.ctrl_pressed: return

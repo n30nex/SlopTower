@@ -2,7 +2,18 @@
 
 Closing an office floor’s only lift stop in Station House costs the café customers and reduces rent. Adding stairs to the starter tower improves satisfaction and attracts tenants, at an ongoing cost.
 
-Players can sell condos, assign lift banks to public riders or staff, schedule repair crews and resume a tower mid-journey. Technicians take real trips to tenant work orders and restore room service. Basements and emergency response remain in development.
+Station House 0.7 connects that decision to a particular room and person. Select an employee, follow the camera into their queue, see the bank’s headcount, change its service at dawn and read the next renewal in the room inspector. The player can also sell condos, schedule technicians and resume the tower during a trip.
+
+## The tower desk
+
+| Player action | What the game now does | Reproducible check |
+| --- | --- | --- |
+| Start building directly on an empty site | A click places a four-tile entrance. Placing an office one floor up includes the supported deck in one purchase. A horizontal drag fits multiple tenants. | The first two clicks spend $5,500. Undo restores the cash and frontage together. |
+| Survey a large building | The floor map shows tenant condition, prices, live lift waits, hotel readiness and the camera’s current framing. The same diagnostic marks each actual frontage or landing in the cutaway. | Select an offset upper-floor room in a 220-floor build. Compare the queue at each shaft against its dispatcher. |
+| Query a person and make a leasing decision | The room roster identifies attending workers. Follow tracks a particular person across a transfer. Accumulated waits and missed journeys affect renewal decisions. | In Rush hour, a second street car brought the next-day Office 05A roster from 14 to 16 with the original stops. |
+| Set the last departure | Banks accept quarter-hour shifts, including overnight windows. The service diagram edits the actual stop and quotes the bank’s daily operating cost. | Moving the upper bank’s close from 17:15 to 17:30 admits 14 hotel guests for $1 additional upkeep. |
+
+Below-ground excavation, parking and subway construction, security incidents and visiting-inspector progression remain open. The game currently models a street entrance, five rating thresholds and repairable equipment faults. Its two districts, artwork, sound and interface are original. [Tower desk tests](../tools/verify-tower-desk.gd) · [Map tests](../tools/verify-tower-overview.gd) · [Timetable tests](../benchmark/career/check_timetable.gd)
 
 ## What the references ask of the player
 

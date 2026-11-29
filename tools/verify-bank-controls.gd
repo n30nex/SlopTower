@@ -211,7 +211,7 @@ func run():
 	if not prepare_site(): return
 	var h = station.house
 	var builder = station.construction
-	key(KEY_B)
+	click(builder.group_buttons["Transport"].get_global_rect().get_center())
 	await process_frame
 	if not check(builder.panel.visible and builder.buttons.has("Lift bank"),"The construction palette offers the independent lift bank"): return
 	click(builder.buttons["Lift bank"].get_global_rect().get_center())

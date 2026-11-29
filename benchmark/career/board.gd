@@ -23,8 +23,11 @@ var belongings := MultiMeshInstance3D.new()
 var repair_tools := MultiMeshInstance3D.new()
 var doors := MultiMeshInstance3D.new()
 var bank_labels := Node2D.new()
+const StreetSite = preload("res://career/street_site.gd")
+var view_bias := 0.0
 var goal_span := 32.0
 var goal_focus := Vector2.ZERO
+signal camera_navigated
 var framed := false
 var actor_count := 0
 var carried_count := 0
@@ -155,7 +158,14 @@ func build_city():
 				for col in [-1,0,1]:
 					var target: Array = lit_windows if (i+col+tier+layer*7)%3 != 0 else blocks
 					box(target,x+col*width*0.29,tier*2.9,z+3.54,width*0.18,1.25,0.1,facade.darkened(0.16))
-	box(blocks,0,-4.0,-8,260,3.0,100,Color("#485f65"))
+	# A continuous soil section grounds even the empty parcel when the camera is low.
+	box(blocks,0,-305,-9,580,610,25,Color("#485756"))
+	box(blocks,0,-3.65,-8.3,300,2.6,23.9,Color("#586766"))
+	box(blocks,0,-6.1,-8.3,300,1.55,24.0,Color("#64706a"))
+	for seam in 54:
+		var px := -132.0+seam*5.1+rng.randf_range(-1.3,1.3)
+		var py := rng.randf_range(-16.5,-7.4)
+		box(blocks,px,py,3.56,rng.randf_range(.45,2.7),rng.randf_range(.10,.24),.14,Color("#67716a"))
 	box(blocks,0,-.31,.5,(Plan.EAST-Plan.WEST)*Plan.TILE,.38,8.5,Color("#647b78"))
 	box(blocks,0,-1.35,0,43,2.4,10.2,DARK)
 	for x in range(-19,20,4):
@@ -213,6 +223,7 @@ func rebuild():
 		architecture.queue_free()
 	architecture = Node3D.new()
 	add_child(architecture)
+	if not house.layout.street_ready(house): StreetSite.install(self,architecture)
 	groups.clear()
 	var express_top: int = house.transport.express_stops.rfind(true)
 	for first in range(0,house.floors_built,GROUP):
@@ -509,11 +520,13 @@ func highlight(unit: int):
 	cursor.scale.x = maxf(1,w*Plan.TILE-.55)
 
 func fit_tower(instant := false):
+	camera_navigated.emit()
 	var aspect := get_viewport().get_visible_rect().size.aspect()
 	var width: float = (house.layout.right[0]-house.layout.left[0])*Plan.TILE
 	if width == 0: width = 54.0
 	goal_span = maxf((width+4.5) / maxf(0.55,aspect*0.73),house.floors_built*H*1.24+5)
 	goal_focus = Vector2((house.layout.left[0]+house.layout.right[0])*Plan.TILE*.5,house.floors_built*H*0.48)
+	if not house.layout.street_ready(house): goal_focus.y = minf(H+5.0,goal_span*.20)
 	if instant:
 		span = goal_span
 		focus = goal_focus
@@ -521,14 +534,15 @@ func fit_tower(instant := false):
 		apply_camera()
 
 func focus_bay():
+	camera_navigated.emit()
 	goal_span = 13.0
 	goal_focus = Vector2(cursor.position.x,(Plan.floor_of(picked)+0.5)*H)
 
 func apply_camera():
 	var aspect := get_viewport().get_visible_rect().size.aspect()
 	camera.size = span
-	var center := Vector3(focus.x+span*aspect*0.115,focus.y,0)
-	camera.position = center+Vector3(0.14,0.15,1.0).normalized()*(span+35)
+	var center := Vector3(focus.x+span*aspect*view_bias,focus.y,0)
+	camera.position = center+Vector3(0.105,0.105,1.0).normalized()*(span+35)
 	camera.look_at(center)
 	lighting.fit_lights(focus.y,house.floors_built,span,aspect,focus.x,house.layout)
 	update_visible_geometry()
@@ -549,6 +563,7 @@ func plane_point(point: Vector2) -> Vector3:
 	return ray+direction*((4.06-ray.z)/direction.z)
 
 func zoom_at(point: Vector2, factor: float):
+	camera_navigated.emit()
 	var before := plane_point(point)
 	var new_span := clampf(goal_span*factor,7.5,maxf((Plan.EAST-Plan.WEST)*Plan.TILE,house.floors_built*H*1.42+12))
 	var plane_axis := camera.global_basis.z*(4.06/camera.global_basis.z.z)
@@ -557,6 +572,7 @@ func zoom_at(point: Vector2, factor: float):
 	goal_span = new_span
 
 func pan_pixels(from: Vector2, to: Vector2):
+	camera_navigated.emit()
 	var difference := plane_point(from)-plane_point(to)
 	goal_focus += Vector2(difference.x,difference.y)
 
@@ -623,6 +639,36 @@ func person_at(point: Vector2) -> int:
 			best = distance
 			closest = id
 	return closest
+
+func traveler_target(person_id: int, alpha: float) -> Vector2:
+	if visible_people.has(person_id):
+		var body: Vector3 = visible_people[person_id]
+		return Vector2(body.x,body.y)
+	# Acquire the right floor before its paged interior has drawn the tracked actor.
+	var unit: int = house.current_unit[person_id]
+	var id: int = house.tenant_query.active_trip(house,person_id)
+	if id >= 0:
+		var state: int = sim.state[id]
+		var origin: int = sim.ride_from[id]
+		var dest: int = sim.destination[id]
+		if state == sim.RIDING:
+			for car in sim.cars:
+				if id in car.riders:
+					return Vector2(car_x(car),(lerpf(car.previous_floor,car.floor_index,alpha)+.4)*H)
+		elif state == sim.QUEUED or state == sim.WALK_IN:
+			var bank: int = sim.bank_for[id]
+			var x: float = landing_x(bank) if bank >= 0 else house.layout.center(house.trips[id][1])
+			return Vector2(x,(origin+.4)*H)
+		elif state == sim.STAIRS or state == sim.ESCALATOR:
+			var seconds: float = 7.0*absi(dest-origin) if state == sim.STAIRS else sim.escalator_seconds(origin,dest)
+			var progress := clampf((sim.now-sim.state_since[id]+alpha)/maxf(1,seconds),0,1)
+			var level := lerpf(origin,dest,progress)
+			var lower := clampi(floori(level),0,house.floors_built-1)
+			var x: float = house.layout.stair_x(lower) if state == sim.STAIRS else house.layout.escalator_x(lower)
+			return Vector2(x,(level+.4)*H)
+		elif state in [sim.WALK_OUT,sim.DONE]:
+			unit = house.trips[id][2]
+	return Vector2(house.layout.center(unit),(Plan.floor_of(unit)+.4)*H)
 
 func approach_mode(id: int) -> int:
 	var planned: int = sim.approach_mode(id)
@@ -786,7 +832,7 @@ func redraw_traffic(alpha := 1.0, motion_time := 0.0):
 			var level := Plan.floor_of(unit)
 			if level>=visible_low and level<=visible_high: draw_technician(p,unit)
 			continue
-		if unit<=0 or Plan.floor_of(unit)<visible_low or Plan.floor_of(unit)>visible_high: continue
+		if unit < 0 or (unit==0 and p!=watched_person) or Plan.floor_of(unit)<visible_low or Plan.floor_of(unit)>visible_high: continue
 		var kind: String = house.rooms[unit]
 		var sleeping: bool = kind in ["Apartment","Hotel","Condo"] and (house.clock_minute>=1260 or house.clock_minute<=390)
 		var cleaning := false

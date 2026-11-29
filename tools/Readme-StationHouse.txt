@@ -1,12 +1,26 @@
-SlopTower | Station House 0.6.0
+SlopTower | Station House 0.7.0
 
 Extract the whole ZIP and open SlopTower.exe. Keep SlopTower.pck beside it.
 The game runs offline. You start with a vacant lot beside a commuter station.
 Tower > New tower also offers a waterfront site, furnished starter buildings,
 creative construction and a populated 220-floor example.
 
+Try Rush hour
+  Choose Rush hour at the vacant lot, then Start new tower. Fifteen workers
+  in Office 05A change lifts on floor 3. Open the day, click the office and
+  choose a worker under Occupants. Follow shows their next destination.
+  Press M, then select Lift waits. The map shows the waiting headcount and
+  the oldest wait at each busy landing. Click a floor to move the camera.
+  Tenant condition, Prices and Hotel readiness also paint the cutaway.
+
+  At dawn, try a second street car ($2,700), or open the street lift's stop
+  on floor 5 ($250). The direct stop saves a transfer and puts more people
+  on the street bank. Buying capacity changes how long they wait. A stressed
+  workforce can cost an office a renewal. Compare the same morning from
+  two save slots and check the next day's rent in Accounts.
+
 Try Service call
-  Choose Play Service call on the vacant lot. Office 03A has reported a
+  Choose Service call on the vacant lot. Office 03A has reported a
   stopped air handler. Choose Manage repair crew, add one technician
   for $120 per operating day, and open the day. Choose Inspect technician
   in the affected Bay to follow the journey. The job takes 90 minutes after
@@ -18,7 +32,7 @@ Try Service call
   them to the room. Unfinished calls carry over to the next day.
 
 Try Open house
-  Choose Play Open house on the vacant lot, or find it in Tower > New tower.
+  Choose Open house on the vacant lot, or find it in Manage > New tower.
   Floor 5 is selected. In Transit, open its street lift stop for $250.
   Open the day to let the 11:45 buyer tour the condo and reach the lobby.
   At dawn, Accounts lists the closing proceeds. On the next operating day
@@ -38,12 +52,11 @@ Try The night shift
   hours in Transit and see how hotel income and lift expenses change.
 
 Playing your first day
-  1. Drag a four-tile Lobby along the street. The Floor tool activates.
-     Drag from its edge to widen the ground floor, then draw a supported row
-     one storey above. Each storey can have its own width.
-  2. Choose Office and click four free tiles upstairs. Choose Cafe to fit a
-     two-tile cafe beside the lobby. Drag a tenant tool to buy several units.
-     The outline and estimate show exactly what the stroke will buy.
+  1. Choose Structure, then Lobby. Place the entrance on the street. Drag
+     Floor from its edge to buy more ground-level frontage.
+  2. Choose Tenants, then Office. Click one supported row above the lobby,
+     or drag to fit several rooms at once. The estimate itemizes the rooms
+     and the additional floor they need. Choose Cafe for a two-tile cafe.
   3. Connect the office. Click the upper floor with Stairs, or drag Street lift
      tool up from the street. The local lift opens every stop in the run.
      An Express drag opens the endpoints. Click within its shaft to add a stop.
@@ -60,10 +73,14 @@ Elevator banks
   or choose all-day, daytime or overnight service. Set Riders to Staff only
   to reserve a bank for housekeeping. Guests and commuters need a public
   route. The Service map lists the operating stops and transfer floors.
-  Select a cell and choose Show floor to inspect it.
+  Select a bank cell to open or close its stop, or choose Show floor to
+  center the cutaway. For an independent bank, set Opens and Closes in
+  quarter-hour steps. Apply shift uses the quoted daily expense per bank.
+  Shifts can cross midnight. Existing trips finish after the closing time.
 
 Construction controls
-  B                  Open or close the construction palette during planning
+  B                  Open or close Structure during planning
+  M                  Open or close the map and diagnostic overlays
   Left click / drag  Place the previewed footprint
   Escape             Cancel the stroke and return to inspection
   Right click        Cancel a stroke or close the palette

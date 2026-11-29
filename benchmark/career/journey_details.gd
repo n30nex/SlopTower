@@ -41,23 +41,32 @@ static func describe(house, person_id: int) -> String:
 	if house.maintenance.by_person.has(person_id):
 		var unit: int = house.maintenance.by_person[person_id]
 		assignment = "\nWork order %s   ·   %s" % [house.layout.address(unit),house.maintenance.status(house,unit)]
-	if house.cohort_started:
-		for id in house.trips.size():
-			var trip: Array = house.trips[id]
-			if trip[0] != person_id: continue
-			var sim = house.sim
-			var state: int = sim.state[id]
-			var wait: int = sim.wait_seconds[id]
-			var where: String = ["Scheduled","Walking in","Waiting","In lift","On stairs","Walking out","Arrived","No route","On escalator"][state]
-			if state == sim.QUEUED:
-				wait += sim.now-sim.state_since[id]
-				where = "Waiting on F%02d" % (sim.ride_from[id]+1)
-			elif state == sim.WALK_IN and sim.transfer_from_bank[id]>=0:
-				where = "Changing lifts on F%02d" % (sim.ride_from[id]+1)
-			var route := "Queue time %d s" % wait
-			if sim.access[id] == sim.STEP_FREE_ROUTE: route += " · Step-free route"
-			if state == sim.ESCALATOR: route += " · %d s on escalator" % (sim.now-sim.state_since[id])
-			var lift := lift_leg(sim,id)
-			if not lift.is_empty(): route = lift+"\n"+route
-			return "%s · %s\n%s → %s\n%s%s" % [who,where,unit_name(house,trip[1]),unit_name(house,trip[2]),route,assignment]
-	return "%s · %s%s" % [who,unit_name(house,house.current_unit[person_id]),assignment]
+	var record: Dictionary = house.tenant_query.person(house,person_id)
+	if record.is_empty(): return who
+	var shift := "\nShift · %d s queued · %d missed · %s stress %d/100" % [
+		record.wait_s,record.missed,house.tenant_query.stress_name(record.stress),record.stress]
+	var id: int = record.active_trip
+	if id<0:
+		var previous: Array = house.tenant_query.history[person_id]
+		var last_trip := ""
+		if not previous.is_empty():
+			var last: Vector4i = previous.back()
+			var outcome := "no route" if last.w<0 else "%d s queued" % last.z
+			if last.w>1: outcome += " · %d lifts" % last.w
+			last_trip = "\nLast trip · %s → %s · %s" % [unit_name(house,last.x),unit_name(house,last.y),outcome]
+		return "%s · %s%s%s%s" % [who,unit_name(house,house.current_unit[person_id]),last_trip,assignment,shift]
+	var trip: Array = house.trips[id]
+	var sim = house.sim
+	var state: int = sim.state[id]
+	var wait: int = sim.wait_seconds[id]+record.queue_s
+	var where: String = ["Scheduled","Walking in","Waiting","In lift","On stairs","Walking out","Arrived","No route","On escalator"][state]
+	if state == sim.QUEUED:
+		where = "Waiting on F%02d · %d of %d in queue" % [sim.ride_from[id]+1,record.queue_position,record.queue_size]
+	elif state == sim.WALK_IN and sim.transfer_from_bank[id]>=0:
+		where = "Changing lifts on F%02d" % (sim.ride_from[id]+1)
+	var route := "Queue time %d s" % wait
+	if sim.access[id] == sim.STEP_FREE_ROUTE: route += " · Step-free route"
+	if state == sim.ESCALATOR: route += " · %d s on escalator" % (sim.now-sim.state_since[id])
+	var lift := lift_leg(sim,id)
+	if not lift.is_empty(): route = lift+"\n"+route
+	return "%s · %s\n%s → %s\n%s%s%s" % [who,where,unit_name(house,trip[1]),unit_name(house,trip[2]),route,assignment,shift]

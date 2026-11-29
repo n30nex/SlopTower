@@ -13,6 +13,8 @@ const Plan = preload("res://career/floor_plan.gd")
 const NightShift = preload("res://career/night_shift.gd")
 const OpenHouse = preload("res://career/open_house.gd")
 const ServiceCall = preload("res://career/service_call.gd")
+const RushHour = preload("res://career/rush_hour.gd")
+const TenantQuery = preload("res://career/tenant_query.gd")
 const LEVELS := Growth.MAX_LEVELS
 const PHASES := ["Morning arrivals", "Lunch at the café", "Back to work", "Evening departures", "Overnight"]
 const DEPARTURES := [420, 705, 795, 1040]
@@ -63,6 +65,7 @@ var credit := Credit.new()
 var condos := CondoMarket.new()
 var utilities := Utilities.new()
 var maintenance := Maintenance.new()
+var tenant_query := TenantQuery.new()
 var night_stage := 0
 var crew_by_person := {}
 var visitor_by_person := {}
@@ -118,7 +121,7 @@ func set_mode(mode: String):
 	creative = mode in ["creative","example","creative_plot"]
 	if mode in ["plot","creative_plot"]:
 		layout.blank(self)
-		summary = "Drag a street lobby to start your tower."
+		summary = "Click or drag a street lobby to start your tower."
 		sim = make_transit([])
 	elif mode == "example":
 		Growth.example(self)
@@ -129,6 +132,8 @@ func set_mode(mode: String):
 		OpenHouse.setup(self)
 	elif mode == "service_call":
 		ServiceCall.setup(self)
+	elif mode == "rush_hour":
+		RushHour.setup(self)
 	else: sim = make_transit([])
 
 func units_in_use() -> Array:
@@ -383,6 +388,7 @@ func start_day() -> bool:
 	cohort_started = false
 	trips.clear()
 	sim = make_transit([])
+	tenant_query.begin_day(self)
 	return true
 
 func activity() -> String:
@@ -456,6 +462,7 @@ func begin_phase():
 	var old = sim
 	sim = make_transit(itinerary)
 	sim.inherit_car_positions(old)
+	tenant_query.begin_cohort(self)
 
 func extra_walk(unit: int) -> int:
 	var distance := absf(layout.center(unit)-layout.lift_x())
@@ -497,6 +504,7 @@ func register_arrivals():
 		var person: int = trip[0]
 		var unit := home[person]
 		var reached: bool = sim.state[id] == sim.DONE
+		tenant_query.settled(self,id,person,reached)
 		if reached: current_unit[person] = trip[2]
 		if maintenance.by_person.has(person):
 			maintenance.arrive(self,person,trip[2],reached)
@@ -571,19 +579,13 @@ func settle():
 				visitor_receipts += roundi(float(collected)*visitor_purchases[unit]/visits[unit])
 			findings[unit] = "%d paying visits" % visits[unit]
 			continue
-		var duration := wait_total[unit] / maxi(1, attempted[unit] - missed[unit])
-		var failures := float(missed[unit]) / maxi(1, attempted[unit])
-		var noise := 0
-		if kind != "Office":
-			var f := Plan.floor_of(unit)
-			var col := layout.column_of(unit)
-			for adjacent: int in [layout.room_at(self,f,col-1),layout.room_at(self,f,col+layout.width(unit))]:
-				if adjacent >= 0 and rooms[adjacent] == "Café": noise = 8
-		var show_noise := venues.noise(unit,self)
-		var price_penalty := 0 if kind=="Condo" else (rent[unit]-1)*14
-		var score := clampi(roundi(92 - duration * 0.9 - failures * 85 - price_penalty - noise - show_noise - utilities.quality_loss(unit)-maintenance.quality_loss(unit)), 0, 100)
+		var report := tenant_query.scorecard(self,unit)
+		var duration: int = report.mean_s
+		var failures: float = report.failures
+		var show_noise: int = report.show_noise
+		var score: int = report.score
 		if kind=="Condo":
-			satisfaction[unit] = maxi(0,score-condos.viewing_penalty(unit))
+			satisfaction[unit] = score
 			condos.settle(self,unit,satisfaction[unit])
 			condo_upkeep += CondoMarket.ROOM[3]
 			lost += missed[unit]
@@ -592,9 +594,6 @@ func settle():
 				quality_total += satisfaction[unit]
 				leased += 1
 			continue
-		if kind == "Hotel":
-			var refusal_ratio := float(operations.denied[unit]) / maxi(1, operations.requesting[unit])
-			score = maxi(0, score - roundi(30 * refusal_ratio))
 		satisfaction[unit] = score
 		quality_total += score
 		leased += 1
@@ -622,15 +621,21 @@ func settle():
 		elif score >= 72: change = 1
 		elif score < 48: change = -3
 		if rent[unit] == 0 and score >= 60: change += 1
+		var lost_renewal := tenant_query.renewal_loss(unit)
+		change -= lost_renewal
 		var previous := occupancy[unit]
 		occupancy[unit] = clampi(previous + change, 0, ROOMS[kind][1])
 		population += occupancy[unit]
 		lost += missed[unit]
-		findings[unit] = "%d s mean wait · %d missed trips" % [duration, missed[unit]]
+		var mean_wait := "%d s mean wait" % duration
+		findings[unit] = report.reason if report.reason==mean_wait else "%s · %s" % [report.reason,mean_wait]
+		findings[unit] += " · %d s p95 · %d missed trips" % [report.p95_s,missed[unit]]
+		if report.people>0: findings[unit] += " · %d/%d high stress" % [report.high,report.people]
+		if lost_renewal: findings[unit] += " · 1 renewal lost to stress"
 		var difference := occupancy[unit] - previous
 		if difference > 0: findings[unit] += " · %d moved in" % difference
 		if difference < 0: findings[unit] += " · %d moved out" % -difference
-		if noise: findings[unit] += " · café noise"
+		if report.cafe_noise: findings[unit] += " · café noise"
 		if show_noise: findings[unit] += " · late music −%d" % show_noise
 	var venue_totals := venues.totals()
 	lost += venue_totals.venue_unreachable + condos.missed_trips

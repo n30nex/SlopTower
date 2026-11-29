@@ -11,6 +11,7 @@ const DEFAULT_COLUMN := -100
 const FLOOR_COST := 150
 const NEW_STOREY := 100
 const LOBBY_COST := 1000
+const STARTER_LOBBY_TILES := 4
 const SHAFT_COST := 1600
 const STOP_COST := 250
 const CLEAR_COST := 150
@@ -74,19 +75,39 @@ func covers(f: int, a: int, b: int) -> bool:
 	return f >= 0 and f < LEVELS and left[f] <= a and a < b and b <= right[f]
 
 func room_at(h, f: int, col: int) -> int:
-	for unit: int in units_on(f):
-		if h.rooms[unit] == "Empty": continue
-		var a := column_of(unit)
-		if col >= a and col < a + width(unit): return unit
-	return -1
+	return room_in(h,f,col,col+1)
 
-func available(h, f: int, a: int, b: int) -> bool:
-	if not covers(f,a,b): return false
+func room_in(h, f: int, a: int, b: int) -> int:
 	for unit: int in units_on(f):
 		if h.rooms[unit] == "Empty": continue
 		var start := column_of(unit)
-		if a < start + width(unit) and start < b: return false
-	return true
+		if a < start + width(unit) and start < b: return unit
+	return -1
+
+func available(h, f: int, a: int, b: int) -> bool:
+	return covers(f,a,b) and room_in(h,f,a,b)<0 and not transport_in_room(h,f,a,b)
+
+func transport_in_room(h, f: int, a: int, b: int) -> bool:
+	if f >= h.floors_built: return false
+	if lift_installed and f <= lift_top:
+		if lift_column == DEFAULT_COLUMN:
+			# The starter tower's shared core lies on the seam between its original bays.
+			if a < 0 and b > 0: return true
+		elif a <= lift_column and lift_column < b: return true
+	if h.transport.built() and f <= h.transport.express_stops.rfind(true):
+		if express_column == DEFAULT_COLUMN and lift_column == DEFAULT_COLUMN:
+			if a < 0 and b > 0: return true
+		else:
+			var col := floori(express_x()/TILE)
+			if a <= col and col < b: return true
+	for bank: Dictionary in h.transport.extra_banks:
+		if bank.bottom <= f and f <= bank.top and a <= bank.column and bank.column < b: return true
+	for link: int in [f-1,f]:
+		if link < 0 or link >= h.floors_built-1: continue
+		# The original shared landings fit behind existing bays. Placed flights reserve their lot.
+		if h.stairs[link] and a <= stair_columns[link] and stair_columns[link] < b: return true
+		if h.transport.escalator_links[link] and a <= escalator_columns[link] and escalator_columns[link] < b: return true
+	return false
 
 func select_at(h, f: int, col: int) -> int:
 	if not covers(f,col,col+1): return -1
@@ -164,12 +185,42 @@ func blank(h):
 func deck_cost(a: int, b: int, new_storey: bool) -> int:
 	return (b-a)*FLOOR_COST + (NEW_STOREY if new_storey else 0)
 
+func quote_deck(h, q: Dictionary) -> String:
+	var f: int = q.floor
+	var a: int = q.left
+	var b: int = q.right
+	if f > h.floors_built or (f > 0 and not covers(f-1,a,b)):
+		return "Build a supporting floor directly below these tiles."
+	if f == h.floors_built:
+		q.deck_tiles = b-a
+		q.storey_cost = NEW_STOREY
+	else:
+		if b < left[f] or a > right[f]: return "Join the existing floor at either edge."
+		q.deck_tiles = maxi(0,left[f]-a) + maxi(0,b-right[f])
+	q.deck_cost = deck_cost(0,q.deck_tiles,f == h.floors_built)
+	return ""
+
+func extend_deck(h, f: int, a: int, b: int):
+	if f == h.floors_built:
+		left[f] = a
+		right[f] = b
+		h.floors_built += 1
+	else:
+		left[f] = mini(left[f],a)
+		right[f] = maxi(right[f],b)
+
 func quote(h, tool: String, start: Vector2i, end: Vector2i) -> Dictionary:
 	var f := start.y
 	var a := mini(start.x,end.x)
 	var b := maxi(start.x,end.x)+1
-	var q := {"tool":tool,"floor":f,"top":f,"left":a,"right":b,"cost":0,"ok":false,"reason":"","count":1}
-	if tool in WIDTH:
+	var q := {"tool":tool,"floor":f,"top":f,"left":a,"right":b,"cost":0,"ok":false,"reason":"","count":1,
+		"tenant_cost":0,"deck_tiles":0,"deck_cost":0,"storey_cost":0}
+	if tool == "Lobby" and not street_ready(h) and start == end and a >= WEST and a < EAST:
+		a = mini(a,EAST-STARTER_LOBBY_TILES)
+		b = a+STARTER_LOBBY_TILES
+		q.left = a
+		q.right = b
+	elif tool in WIDTH:
 		var w: int = WIDTH[tool]
 		var count := 1 + absi(end.x-start.x)/w
 		a = start.x if end.x >= start.x else start.x-(count-1)*w
@@ -198,18 +249,18 @@ func quote(h, tool: String, start: Vector2i, end: Vector2i) -> Dictionary:
 				if added == 0: return reject(q,"The street lobby already covers these tiles.")
 				for col in range(a,b):
 					if room_at(h,0,col)>0: return reject(q,"A tenant occupies part of this lobby extension.")
-				q.cost = added*100+(maxi(0,left[0]-a)+maxi(0,b-right[0]))*FLOOR_COST
-			else: q.cost = LOBBY_COST + (b-a)*FLOOR_COST
-		"Floor":
-			if f > h.floors_built or (f > 0 and not covers(f-1,a,b)):
-				return reject(q,"Build a supporting floor directly below these tiles.")
-			if f == h.floors_built:
-				q.cost = deck_cost(a,b,true)
+				q.lobby_cost = added*100
+				q.deck_tiles = maxi(0,left[0]-a)+maxi(0,b-right[0])
 			else:
-				if b < left[f] or a > right[f]: return reject(q,"Join the existing floor at either edge.")
-				var added := maxi(0,left[f]-a) + maxi(0,b-right[f])
-				if added == 0: return reject(q,"Floor already built here.")
-				q.cost = added*FLOOR_COST
+				q.lobby_cost = LOBBY_COST
+				q.deck_tiles = b-a
+			q.deck_cost = q.deck_tiles*FLOOR_COST
+			q.cost = q.lobby_cost+q.deck_cost
+		"Floor":
+			var reason := quote_deck(h,q)
+			if not reason.is_empty(): return reject(q,reason)
+			if q.deck_tiles == 0: return reject(q,"Floor already built here.")
+			q.cost = q.deck_cost
 		"Shaft":
 			if q.top >= h.floors_built: return reject(q,"Build floors before extending the lift.")
 			if not lift_installed and q.floor != 0: return reject(q,"Start the first lift at street level.")
@@ -223,6 +274,9 @@ func quote(h, tool: String, start: Vector2i, end: Vector2i) -> Dictionary:
 				if not covers(level,a,b): return reject(q,"The shaft needs floor space on every level.")
 				if not h.stops[level]: q.cost += STOP_COST
 			if not lift_installed: q.cost += SHAFT_COST
+			elif start == end and f <= lift_top:
+				if f == 0: return reject(q,"The street lift stop stays open.")
+				q["stop_action"] = "close" if h.stops[f] else "open"
 			elif q.cost == 0 and q.top <= lift_top: return reject(q,"These floors already have lift stops.")
 		"Express":
 			if q.top <= 0 or q.top >= h.floors_built: return reject(q,"Connect the express lift to a built upper floor.")
@@ -305,9 +359,14 @@ func quote(h, tool: String, start: Vector2i, end: Vector2i) -> Dictionary:
 		_:
 			if not WIDTH.has(tool): return reject(q,"Choose a construction tool.")
 			if not h.can_build_kind(tool): return reject(q,"Unlocks at rating %d." % h.room_unlock_rating(tool))
-			if f >= h.floors_built or not covers(f,a,b): return reject(q,"Lay floor across the full room footprint.")
-			if not available(h,f,a,b): return reject(q,"The footprint overlaps an occupied room.")
-			q.cost = int(h.ROOMS[tool][0])*q.count
+			var reason := quote_deck(h,q)
+			if not reason.is_empty(): return reject(q,reason)
+			q.tenant_cost = int(h.ROOMS[tool][0])*q.count
+			q.cost = q.tenant_cost + q.deck_cost
+			var unit := room_in(h,f,a,b)
+			if h.condos.owned(unit): return reject(q,"An owner-occupied condo occupies part of this footprint.")
+			if unit >= 0: return reject(q,"The footprint overlaps the %s." % h.rooms[unit].to_lower())
+			if transport_in_room(h,f,a,b): return reject(q,"A lift or landing occupies part of this footprint.")
 	if not h.can_afford(q.cost): return reject(q,"Insufficient funds for this placement.")
 	q.ok = true
 	return q
@@ -346,18 +405,14 @@ func apply(h, tool: String, start: Vector2i, end: Vector2i) -> Dictionary:
 			h.rooms[0] = "Lobby"
 			remember(0,b-a)
 		"Floor":
-			if f == h.floors_built:
-				left[f] = a
-				right[f] = b
-				h.floors_built += 1
-			else:
-				left[f] = mini(left[f],a)
-				right[f] = maxi(right[f],b)
+			extend_deck(h,f,a,b)
 		"Shaft":
 			if not lift_installed: lift_column = a
 			lift_installed = true
 			lift_top = maxi(lift_top,q.top)
-			for level in range(f,q.top+1): h.stops[level] = true
+			if q.get("stop_action") == "close": h.stops[f] = false
+			else:
+				for level in range(f,q.top+1): h.stops[level] = true
 			h.transport.refresh_planning_service(h)
 		"Express":
 			if not h.transport.built(): express_column = a
@@ -406,6 +461,7 @@ func apply(h, tool: String, start: Vector2i, end: Vector2i) -> Dictionary:
 				if left[f] == right[f]: h.floors_built -= 1
 		_:
 			var w: int = WIDTH[tool]
+			if q.deck_tiles > 0: extend_deck(h,f,a,b)
 			for col in range(a,b,w):
 				h.install_unit(anchor(f,col),tool,w)
 	return q

@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['releases/station-house-0.6.0.md']
+    paths: ['releases/station-house-0.7.0.md']
 permissions:
   contents: write
 jobs:
@@ -22,15 +22,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $tag = 'station-house-v0.6.0'
-          $name = 'SlopTower-StationHouse-0.6.0-Windows-x64.zip'
+          $tag = 'station-house-v0.7.0'
+          $name = 'SlopTower-StationHouse-0.7.0-Windows-x64.zip'
           $zipPath = (Resolve-Path (Join-Path dist $name)).Path
-          $reference = 'releases/station-house-0.6.0-payload.json'
+          $reference = 'releases/station-house-0.7.0-payload.json'
           $candidate = Join-Path dist ([IO.Path]::GetFileNameWithoutExtension($name))
           ./tools/Test-StationHouseExport.ps1 -Godot $env:TRANSIT_EDITOR -GameDirectory $candidate -Reference $reference
           gh release view $tag --repo $env:GITHUB_REPOSITORY --json tagName
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag $zipPath "$zipPath.sha256" --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title 'Station House 0.6.0 — Service call' --notes-file releases/station-house-0.6.0.md
+            gh release create $tag $zipPath "$zipPath.sha256" --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title 'Station House 0.7.0 — The tower desk' --notes-file releases/station-house-0.7.0.md
             if ($LASTEXITCODE -ne 0) { throw 'Release publication failed.' }
           }
           $download = Join-Path $env:RUNNER_TEMP 'public-station-house'
@@ -42,4 +42,4 @@ jobs:
           $install = Join-Path $download 'game'
           Expand-Archive -LiteralPath $received -DestinationPath $install
           ./tools/Test-StationHouseExport.ps1 -Godot $env:TRANSIT_EDITOR -GameDirectory $install -Reference $reference
-          Write-Host 'Verified the public Windows download, career simulation, maintenance, graphics, sound, controls and saves.'
+          Write-Host 'Verified the public Windows download, career simulation, lift timetables, tower desk, tenant inspection, construction, maintenance, graphics, sound and saves.'

@@ -276,7 +276,7 @@ func rebuild_listing() -> bool:
 	var builder = station.construction
 	key(KEY_F)
 	station.board.camera_step(2)
-	press(builder.toggle)
+	press(builder.group_buttons["Tenants"])
 	await process_frame
 	if not expect(builder.panel.visible and builder.buttons.has("Condo"),"Construction offers condos from the ordinary tenant palette"): return false
 	press(builder.buttons["Condo"])

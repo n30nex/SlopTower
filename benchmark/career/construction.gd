@@ -2,12 +2,13 @@ extends Control
 ## The palette, grid overlay and pointer gesture share the model's placement quote.
 const Plan = preload("res://career/floor_plan.gd")
 const Saves = preload("res://career/saves.gd")
+const Desk = preload("res://career/tower_desk.gd")
 const GOOD := Color("#8ff4cd")
 const BAD := Color("#ff9c86")
 const HINTS := {
-	"Lobby":"Drag along the street to place the entrance or extend its frontage.",
+	"Lobby":"Click the street for a four-tile entrance. Drag to set a different frontage.",
 	"Floor":"Drag across a storey to lay floor. Extend an edge or build on the tiles below.",
-	"Shaft":"Drag vertically from the street or the existing shaft. Each new stop opens on release.",
+	"Shaft":"Drag vertically to build a street lift. Click an upper landing to open or close its stop.",
 	"Express":"Drag up from the street to open two express stops. Click an intermediate floor to add a stop.",
 	"Lift bank":"Drag vertically across at least two built floors in a free column. Share a stop with another lift for transfers.",
 	"Stairs":"Click the upper of two floors to connect them here.",
@@ -15,12 +16,31 @@ const HINTS := {
 	"Remove":"Click a tenant to clear it, or trim one empty tile from a floor edge.",
 	"Remove link":"Click a top landing to remove a flight. Click a shaft to cut it back from that floor up."
 }
+const GROUPS := {
+	"Structure":["Lobby","Floor"],
+	"Tenants":["Office","Apartment","Condo","Café","Hotel","Shop","Music Hall"],
+	"Transport":["Shaft","Lift bank","Express","Stairs","Escalators"],
+	"Remove":["Remove","Remove link"]
+}
+const GROUP_HINTS := {
+	"Structure":"Place an entrance or lay floor tiles  [B]",
+	"Tenants":"Place homes, offices and amenities",
+	"Transport":"Build lift shafts, stairs and escalators",
+	"Remove":"Remove a facility, floor edge or transport link"
+}
 var host
 var panel := PanelContainer.new()
+var shelf: HBoxContainer
+var group_buttons := {}
+var inspect_button: Button
 var toggle: Button
 var undo_button: Button
+var heading_label: Label
 var hint: Label
 var buttons := {}
+var groups := {}
+var last_tools := {}
+var group := ""
 var tool := ""
 var dragging := false
 var start := Vector2i.ZERO
@@ -29,101 +49,144 @@ var preview := {}
 var undo_state := {}
 var after_state := {}
 
-func setup(station, root: Control, toolbar: Control):
+func setup(station, root: Control, toolbar: HBoxContainer):
 	host = station
+	shelf = toolbar
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(self)
 	root.move_child(self,0)
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var ui = host.ui
-	toggle = ui.button(toolbar,"Build  [B]",toggle_palette)
-	toggle.tooltip_text = "Open construction tools"
+	inspect_button = Desk.icon_button(ui,toolbar,"Inspect","Inspect",enter_inspect,"Query a room, traveler or lift  [Esc]")
+	for group_name: String in GROUPS:
+		group_buttons[group_name] = Desk.icon_button(ui,toolbar,group_name,group_name,open_group.bind(group_name),GROUP_HINTS[group_name])
+	toggle = group_buttons["Structure"]
 	root.add_child(panel)
-	panel.position = Vector2(20,151)
-	panel.custom_minimum_size.x = 296
-	panel.add_theme_stylebox_override("panel",ui.skin(ui.PANEL,ui.LINE,6))
+	panel.position = Vector2(16,144)
+	panel.add_theme_stylebox_override("panel",ui.skin(Desk.INK,Desk.EDGE,4))
 	var body := VBoxContainer.new()
-	body.add_theme_constant_override("separation",7)
+	body.add_theme_constant_override("separation",6)
 	panel.add_child(body)
-	var heading = ui.row(body)
-	ui.label(heading,"Construction",21)
-	ui.spacer(heading)
-	ui.button(heading,"Done",close_palette)
-	add_group(body,"Structure",["Lobby","Floor"])
-	add_group(body,"Tenants",Plan.WIDTH.keys())
-	add_group(body,"Transport",["Shaft","Lift bank","Express","Stairs","Escalators"])
-	buttons["Shaft"].text = "Street lift"
-	add_group(body,"Demolition",["Remove","Remove link"])
-	buttons["Remove"].text = "Room / floor"
-	buttons["Remove link"].text = "Transport"
-	undo_button = ui.button(body,"Undo last build",undo)
-	undo_button.tooltip_text = "Undo the last construction stroke  ·  Ctrl+Z"
-	hint = ui.label(body,"",15,ui.MUTED)
+	var header: HBoxContainer = ui.row(body)
+	heading_label = ui.label(header,"",18,ui.MINT)
+	ui.spacer(header)
+	undo_button = ui.button(header,"Undo",undo)
+	undo_button.tooltip_text = "Undo the last construction stroke  [Ctrl+Z]"
+	var done: Button = ui.button(header,"Done",enter_inspect)
+	done.tooltip_text = "Return to inspection  [Esc]"
+	for group_name: String in GROUPS:
+		var grid := GridContainer.new()
+		grid.columns = 2
+		groups[group_name] = grid
+		body.add_child(grid)
+		for kind: String in GROUPS[group_name]:
+			var title := kind
+			if kind == "Shaft": title = "Street lift"
+			elif kind == "Remove": title = "Room / floor"
+			elif kind == "Remove link": title = "Transport link"
+			var button: Button = ui.button(grid,title,choose.bind(kind))
+			button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			button.custom_minimum_size.x = 134
+			buttons[kind] = button
+	hint = ui.label(body,"",16,ui.MUTED)
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	hint.custom_minimum_size = Vector2(265,46)
+	hint.custom_minimum_size.x = 274
 	panel.hide()
-
-func add_group(body: Control, group_name: String, kinds: Array):
-	var ui = host.ui
-	ui.label(body,group_name,15,ui.MUTED)
-	var grid := GridContainer.new()
-	grid.columns = 2
-	body.add_child(grid)
-	for kind: String in kinds:
-		var button: Button = ui.button(grid,kind,choose.bind(kind))
-		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		button.custom_minimum_size.x = 126
-		buttons[kind] = button
 
 func toggle_palette():
 	if panel.visible: close_palette()
-	elif host.house.phase < 0: choose("Floor" if host.house.layout.street_ready(host.house) else "Lobby")
+	elif host.house.phase < 0: open_group("Structure")
+
+func enter_inspect():
+	close_palette()
+	host.refresh()
 
 func close_palette():
 	panel.hide()
 	tool = ""
+	group = ""
 	dragging = false
 	preview.clear()
-	if is_instance_valid(host): host.update_plan_details(false,{})
+	if is_instance_valid(host):
+		host.update_plan_details(false,{})
+		mark_group()
 	queue_redraw()
 
 func reset():
 	close_palette()
 	undo_state.clear()
 	after_state.clear()
+	last_tools.clear()
+
+func open_group(group_name: String):
+	if host.house.phase >= 0: return
+	host.set_inspector_visible(false)
+	var ready: bool = host.house.layout.street_ready(host.house)
+	if not ready and group_name != "Structure":
+		group = group_name
+		tool = ""
+		dragging = false
+		preview.clear()
+		panel.show()
+		refresh()
+		host.update_plan_details(true,{})
+		queue_redraw()
+		return
+	var fallback: String = GROUPS[group_name][0]
+	if group_name == "Structure": fallback = "Floor" if ready else "Lobby"
+	var kind: String = last_tools.get(group_name,fallback)
+	if group_name == "Structure" and not ready: kind = "Lobby"
+	choose(kind)
 
 func choose(kind: String):
 	if host.house.phase >= 0: return
+	for group_name: String in GROUPS:
+		if kind in GROUPS[group_name]:
+			group = group_name
+			break
 	tool = kind
+	last_tools[group] = kind
 	panel.show()
 	dragging = false
 	refresh()
 	hover(get_viewport().get_mouse_position())
 
+func mark_group():
+	for group_name: String in group_buttons:
+		mark_button(group_buttons[group_name],group == group_name)
+	if is_instance_valid(inspect_button): mark_button(inspect_button,group.is_empty())
+
+func mark_button(button: Button, is_active: bool):
+	if button.has_meta(&"active") and button.get_meta(&"active") == is_active: return
+	button.set_meta(&"active",is_active)
+	host.ui.set_selected(button,is_active)
+
 func refresh():
 	if not is_instance_valid(toggle): return
 	var h = host.house
-	toggle.disabled = h.phase >= 0
-	if h.phase >= 0 and panel.visible: close_palette()
-	if not panel.visible: return
 	var ready: bool = h.layout.street_ready(h)
+	for group_name: String in group_buttons:
+		var button: Button = group_buttons[group_name]
+		button.disabled = h.phase >= 0
+	if h.phase >= 0 and panel.visible: close_palette()
+	mark_group()
+	if not panel.visible: return
+	heading_label.text = group
+	for group_name: String in groups: groups[group_name].visible = group_name == group
 	for kind: String in buttons:
 		var button: Button = buttons[kind]
-		var active := kind == tool
-		button.add_theme_stylebox_override("normal",host.ui.skin(Color("#315449") if active else Color("#23363c"),GOOD if active else host.ui.LINE))
-		button.add_theme_color_override("font_color",GOOD if active else host.ui.WHITE)
+		mark_button(button,kind == tool)
 		button.disabled = (not ready and kind != "Lobby") or (Plan.WIDTH.has(kind) and not h.can_build_kind(kind))
 		if Plan.WIDTH.has(kind):
 			button.tooltip_text = ("%d tiles · %s" % [Plan.WIDTH[kind],host.money(h.ROOMS[kind][0])]) if h.can_build_kind(kind) else "Unlocks at rating %d" % h.room_unlock_rating(kind)
 		else: button.tooltip_text = HINTS[kind]
 	hint.text = HINTS.get(tool,"")
-	if Plan.WIDTH.has(tool):
-		hint.text = "%d tiles per %s. Click to place one or drag to repeat." % [Plan.WIDTH[tool],tool.to_lower()]
-		if tool == "Condo":
-			hint.text = "Four tiles per home. Buyers tour by public transport. A sale pays once, then owners pay daily dues."
+	if not ready and group != "Structure": hint.text = "Build a street lobby with the Structure tool to unlock this equipment."
+	if Plan.WIDTH.has(tool): hint.text = "%d tiles per %s. Click to place one or drag to repeat." % [Plan.WIDTH[tool],tool.to_lower()]
 	undo_button.disabled = undo_state.is_empty()
 
 func over_controls(point: Vector2) -> bool:
+	if is_instance_valid(host.overview) and host.overview.pointer_over(point): return true
 	for child in get_parent().get_children():
 		if child is PanelContainer and child.visible and child.get_global_rect().has_point(point): return true
 	return false
@@ -169,10 +232,13 @@ func finish(point: Vector2):
 		var f := clampi(result.floor,0,h.floors_built-1)
 		var col := clampi(start.x,h.layout.left[f],h.layout.right[f]-1)
 		var selected: int = h.layout.select_at(h,f,col)
-		host.note = "%s %s" % [caption(result),("cleared." if placed in ["Remove","Remove link"] else "built.")]
+		if result.has("stop_action"):
+			host.note = "Street lift stop %s on F%d." % ["opened" if result.stop_action == "open" else "closed",result.floor+1]
+		else:
+			host.note = "%s %s" % [caption(result),("cleared." if placed in ["Remove","Remove link"] else "built.")]
 		if not h.creative: host.note += "  "+host.money(result.cost)
 		if placed == "Lobby": choose("Floor")
-		if selected >= 0: host.pick(selected)
+		if selected >= 0: host.pick(selected,false)
 		else: host.refresh()
 	hover(point)
 
@@ -197,6 +263,8 @@ func caption(q: Dictionary) -> String:
 	if q.tool in ["Lobby","Floor"]:
 		var tiles: int = q.right-q.left
 		return "%s · %d %s" % [q.tool,tiles,"tile" if tiles==1 else "tiles"]
+	if q.tool == "Shaft" and q.has("stop_action"):
+		return "%s street lift stop · F%d" % [str(q.stop_action).capitalize(),q.floor+1]
 	if q.tool == "Shaft": return "Local lift · F%d–F%d" % [q.floor+1,q.top+1]
 	if q.tool == "Express": return "Express lift · F%d–F%d" % [q.floor+1,q.top+1]
 	if q.tool == "Lift bank": return "Bank at lot %d · F%d–F%d" % [q.left-Plan.WEST+1,q.floor+1,q.top+1]
