@@ -37,7 +37,7 @@ jobs:
           foreach ($file in $expectedFiles) {
             if ($baseline.files[$file] -ne $candidate.files[$file]) { throw "Unexpected change in $file." }
           }
-          $expectedChanges = @('career/play.gdc','career/window_shutdown.gdc','career/window_shutdown.gd.remap','.godot/global_script_class_cache.cfg','.godot/uid_cache.bin', $baseline.entry_scene)
+          $expectedChanges = @('career/play.gdc','career/tower_sound.gdc','career/window_shutdown.gdc','career/window_shutdown.gd.remap','.godot/global_script_class_cache.cfg','.godot/uid_cache.bin', $baseline.entry_scene)
           $names = @($baseline.resources.Keys) + @($candidate.resources.Keys) | Sort-Object -Unique
           $changes = @($names | Where-Object { $baseline.resources[$_] -ne $candidate.resources[$_] })
           Write-Host "Changed resources: $($changes -join ', ')"

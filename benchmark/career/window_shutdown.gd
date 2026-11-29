@@ -14,6 +14,15 @@ func request_close():
 func retire_tower():
 	var scene_tree := get_tree()
 	print_verbose("Station House: retiring the current tower.")
+	var tower = scene_tree.current_scene
+	if is_instance_valid(tower):
+		tower.set_process(false)
+		tower.set_process_input(false)
+		tower.set_process_unhandled_input(false)
+		tower.sound.release_voices()
+		# AudioServer fades stopped playback on its mix thread while the players are still attached.
+		var drain_seconds := clampf(0.1 + 2.0 * AudioServer.get_output_latency(), 0.25, 1.0)
+		await scene_tree.create_timer(drain_seconds, true, false, true).timeout
 	scene_tree.unload_current_scene()
 	await scene_tree.process_frame
 	RenderingServer.force_sync()
