@@ -68,3 +68,57 @@ jobs:
             ${{ runner.temp }}/playbill-results/station-house-0.9.0-payload.json
           if-no-files-found: error
           retention-days: 14
+      - name: Record the verified resource reference
+        shell: pwsh
+        run: |
+          $ref = (Get-Content -Raw (Join-Path $env:FOURTH_EVIDENCE 'station-house-0.9.0-payload.json') | ConvertFrom-Json | ConvertTo-Json -Depth 5 -Compress)
+          Write-Host "STATION_REFERENCE $ref"
+  gallery:
+    name: Render the hall and its booking desk
+    needs: playtest
+    runs-on: windows-2022
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-godot
+      - uses: actions/download-artifact@v4
+        with:
+          name: Fourth-night-Windows-development
+          path: ${{ runner.temp }}/candidate-archive
+      - name: Photograph the advertised bill, onstage audience and next-day receipts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = @(Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP 'candidate-archive') -Recurse -Filter 'SlopTower-StationHouse-0.9.0-Windows-x64.zip')
+          if ($archive.Count -ne 1) { throw 'Expected a single verified game archive.' }
+          $game = Join-Path $env:RUNNER_TEMP 'gallery-game'
+          Expand-Archive -LiteralPath $archive[0].FullName -DestinationPath $game
+          $gallery = Join-Path $env:RUNNER_TEMP 'music-hall-gallery'
+          $env:APPDATA = Join-Path $env:RUNNER_TEMP 'gallery-profile'
+          New-Item -ItemType Directory -Path $gallery,$env:APPDATA -Force | Out-Null
+          $pack = Join-Path $game 'SlopTower.pck'
+          $fixture = (Resolve-Path ./tools/verify-playbill-desk.gd).Path
+          $run = & $env:TRANSIT_EDITOR --rendering-method forward_plus --rendering-driver d3d12 --audio-driver Dummy --windowed --resolution 1280x720 --main-pack $pack --script $fixture -- "--playbill-capture=$gallery" 2>&1
+          $status = $LASTEXITCODE
+          $run | Write-Output
+          $result = $run | Where-Object { "$_" -match '^\{' } | Select-Object -Last 1 | ConvertFrom-Json
+          if ($status -ne 0 -or -not $result.passed) { throw 'The visible hall playthrough failed.' }
+          foreach ($name in 'program-preview','show-on-stage','program-result') {
+            $picture = @(Get-ChildItem -LiteralPath $gallery -File | Where-Object { $_.BaseName -eq $name })
+            if ($picture.Count -ne 1) { throw "Missing image $name." }
+            $base64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($picture[0].FullName))
+            Write-Host "::group::Capture $name"
+            for ($pos = 0; $pos -lt $base64.Length; $pos += 4096) {
+              $piece = $base64.Substring($pos,[Math]::Min(4096,$base64.Length-$pos))
+              Write-Host "STATION_IMAGE $name $pos $piece"
+            }
+            Write-Host "::endgroup::"
+          }
+      - name: Keep the native screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Fourth-night-native-gameplay
+          path: ${{ runner.temp }}/music-hall-gallery
+          if-no-files-found: warn
+          retention-days: 14

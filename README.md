@@ -2,6 +2,8 @@
 
 SlopTower is an original, free Windows tower-management game. Build an architectural cutaway above a commuter station or a waterfront market. Follow a tenant through the morning lift queue, the office, lunch and the trip home. Tomorrow's rent, sales, hotel bookings and construction budget depend on what happened inside the building today.
 
+**Fourth night · 0.9 development** puts you in charge of a music hall after three attended evenings. In **Tower → New tower**, choose **Fourth night**. Compare the offered shows and booking fees in the second-floor hall, follow the concertgoers, and read the paid attendance at dawn. Each production has its own stage lighting and original score. [Windows development builds](https://github.com/n30nex/SlopTower/actions/workflows/fourth-night.yml) · [Public 0.7 Windows release](https://github.com/n30nex/SlopTower/releases/tag/station-house-v0.7.0)
+
 **Station House 0.8.0** adds three buildable basement levels. Excavate under your lot, connect the decks to the lobby, and operate parking garages and rail platforms. Visitors walk through the basement and use the same upstairs transport as your tenants. They pay when they make it back. [Release notes](releases/station-house-0.8.0.md) · [Windows downloads](https://github.com/n30nex/SlopTower/releases)
 
 Extract the whole ZIP and open **SlopTower.exe** to play offline. Choose **Transit exchange** on the vacant lot. The garage and train station beneath the offices share a closed passage on B1. Open one day with it closed, then try the same morning with it open. Follow a visitor from their arrival to the office and back. Accounts shows how many completed the round trip and what they paid.
