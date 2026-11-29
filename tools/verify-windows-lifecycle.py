@@ -61,6 +61,11 @@ class MonitorInfo(ctypes.Structure):
     _fields_ = [("size", w.DWORD), ("monitor", w.RECT), ("work", w.RECT), ("flags", w.DWORD)]
 
 
+class WindowPlacement(ctypes.Structure):
+    _fields_ = [("size", w.UINT), ("flags", w.UINT), ("show", w.UINT),
+                ("min_position", w.POINT), ("max_position", w.POINT), ("normal", w.RECT)]
+
+
 class NativeWindow:
     def __init__(self, game):
         self.game = game
@@ -70,6 +75,8 @@ class NativeWindow:
             "EnumWindows": (w.BOOL, [self.callback_type, w.LPARAM]),
             "IsWindowVisible": (w.BOOL, [w.HWND]),
             "IsZoomed": (w.BOOL, [w.HWND]),
+            "IsIconic": (w.BOOL, [w.HWND]),
+            "GetWindowPlacement": (w.BOOL, [w.HWND, ctypes.POINTER(WindowPlacement)]),
             "GetWindowThreadProcessId": (w.DWORD, [w.HWND, ctypes.POINTER(w.DWORD)]),
             "GetClassNameW": (ctypes.c_int, [w.HWND, w.LPWSTR, ctypes.c_int]),
             "GetWindowTextW": (ctypes.c_int, [w.HWND, w.LPWSTR, ctypes.c_int]),
@@ -131,8 +138,17 @@ class NativeWindow:
         def edges(rect):
             return [rect.left, rect.top, rect.right, rect.bottom]
         style = self.api.GetWindowLongW(self.hwnd, -16) & 0xFFFFFFFF
-        return {"bounds": edges(frame), "client": [client.right, client.bottom], "monitor": edges(monitor.monitor),
-                "work_area": edges(monitor.work), "style": style, "maximized": bool(self.api.IsZoomed(self.hwnd))}
+        observed = {"bounds": edges(frame), "client": [client.right, client.bottom], "monitor": edges(monitor.monitor),
+                    "work_area": edges(monitor.work), "style": style, "caption": bool(style & CAPTION),
+                    "maximized": bool(self.api.IsZoomed(self.hwnd)), "minimized": bool(self.api.IsIconic(self.hwnd)),
+                    "visible": bool(self.api.IsWindowVisible(self.hwnd))}
+        placement = WindowPlacement()
+        placement.size = ctypes.sizeof(placement)
+        if self.api.GetWindowPlacement(self.hwnd, ctypes.byref(placement)):
+            observed["show_command"] = placement.show
+            # WINDOWPLACEMENT normal bounds use work-area coordinates; GetWindowRect above uses screen coordinates.
+            observed["normal_work_bounds"] = edges(placement.normal)
+        return observed
 
     def desktop(self):
         metric = self.api.GetSystemMetrics
@@ -385,6 +401,113 @@ def confirm_gameplay(window, profile, fixture, output, timeout, mixed, trace):
     return {key: metrics[key] for key in ("depth", "parked", "people", "underground_people", "clock_minute", "elapsed_ticks")}
 
 
+def restore_conditions(current, target):
+    return {"visible": current["visible"], "not_minimized": not current["minimized"], "decorated": current["caption"],
+            "maximized_matches": current["maximized"] == target["maximized"], "monitor_matches": current["monitor"] == target["monitor"],
+            "client_matches": current["client"] == target["client"],
+            "bounds_match": all(abs(a - b) <= 2 for a, b in zip(current["bounds"], target["bounds"]))}
+
+
+def observe_transition(window, trace, command, requested, action, checks):
+    before = window.geometry()
+    event = {"command": command, "requested": requested, "before": before, "posted": False, "samples": [], "passed": False}
+    trace.setdefault("transitions", []).append(event)
+    start = time.monotonic()
+    action()
+    event["posted"] = True
+    stable_since = None
+    while True:
+        current = window.geometry()
+        valid = checks(current)
+        elapsed = time.monotonic() - start
+        history = event["samples"]
+        if not history or history[-1]["geometry"] != current:
+            history.append({"first_s": round(elapsed, 3), "geometry": current})
+            stable_since = None
+        history[-1]["last_s"] = round(elapsed, 3)
+        event["last_observed"] = current
+        event["last_conditions"] = valid
+        if all(valid.values()):
+            if stable_since is None:
+                stable_since = elapsed
+            if elapsed - stable_since >= 0.35:
+                event["passed"] = True
+                return current
+        else:
+            stable_since = None
+        if elapsed >= 12:
+            unmet = ", ".join(key for key, ok in valid.items() if not ok) or "stable observations"
+            raise RuntimeError(f"{command} did not reach {requested['mode']} ({unmet}); last observed {current}.")
+        time.sleep(0.12)
+
+
+def exercise_modes(window, trace, case):
+    trace["geometry_passed"] = False
+    if case == "mixed-windowed":
+        trace["geometry_passed"] = True
+        return
+    if case == "mixed-maximized-return":
+        def maximized(current):
+            return {"visible": current["visible"], "not_minimized": not current["minimized"],
+                    "decorated": current["caption"], "maximized": current["maximized"]}
+        trace["maximized_geometry"] = observe_transition(window, trace, "WM_SYSCOMMAND/SC_MAXIMIZE", {"mode": "maximized"},
+                                                         lambda: window.post(0x0112, 0xF030), maximized)
+    # Capture the real window immediately before asking for fullscreen. No harness resize is performed on return.
+    prior = window.geometry()
+    trace["pre_fullscreen_geometry"] = prior
+    baseline = trace["maximized_geometry"] if case == "mixed-maximized-return" else trace["initial_geometry"]
+    original_conditions = restore_conditions(prior, baseline)
+    require(all(original_conditions.values()), f"Window changed before F11: {original_conditions}, observed {prior}.")
+    def entered(current):
+        return {"visible": current["visible"], "not_minimized": not current["minimized"], "no_caption": not current["caption"],
+                "same_monitor": current["monitor"] == prior["monitor"], "covers_monitor": fullscreen(current)}
+    trace["fullscreen_geometry"] = observe_transition(window, trace, "F11 keydown/keyup", {"mode": "fullscreen", "monitor": prior["monitor"]},
+                                                      window.f11, entered)
+    time.sleep(1)
+    if case in ("mixed-return-windowed", "mixed-maximized-return"):
+        target_mode = "maximized" if prior["maximized"] else "windowed"
+        trace["restored_geometry"] = observe_transition(window, trace, "second F11 keydown/keyup",
+                                                        {"mode": target_mode, "geometry": prior}, window.f11,
+                                                        lambda current: restore_conditions(current, prior))
+        time.sleep(1)
+    trace["geometry_passed"] = True
+
+
+def close_game(window, game, timeout, trace):
+    result = trace["native_close"] = {"requested": "WM_CLOSE", "posted": False, "passed": False}
+    if game.poll() is not None:
+        trace["exit_code"] = game.returncode
+        result["error"] = f"The process exited before WM_CLOSE with code {game.returncode}."
+        return
+    if window is None or not window.hwnd:
+        result["error"] = "No verified game HWND was available for WM_CLOSE."
+        return
+    try:
+        result["before"] = window.geometry()
+    except (OSError, RuntimeError) as exc:
+        result["geometry_error"] = str(exc)
+    start = time.monotonic()
+    try:
+        # post verifies that the original child PID still owns the window, even if the geometry check failed.
+        window.post(0x0010)
+        result["posted"] = True
+        trace["exit_code"] = game.wait(timeout=timeout)
+        if trace["exit_code"] != 0:
+            result["error"] = f"The game exited with code {trace['exit_code']}."
+        else:
+            result["passed"] = True
+    except subprocess.TimeoutExpired:
+        trace["timed_out"] = True
+        result["error"] = f"The game was still running {timeout:g}s after WM_CLOSE."
+    except (OSError, RuntimeError) as exc:
+        result["error"] = str(exc)
+        if game.poll() is not None:
+            trace["exit_code"] = game.returncode
+    finally:
+        if result["posted"]:
+            trace["seconds_after_close"] = round(time.monotonic() - start, 3)
+
+
 def run(args, output, trace):
     executable = (args.game_directory / "SlopTower.exe").resolve(strict=True)
     pack = executable.with_suffix(".pck")
@@ -407,6 +530,7 @@ def run(args, output, trace):
         with (output / "native.log").open("wb") as log:
             game = subprocess.Popen(command, cwd=executable.parent, env=environment, stdout=log,
                                     stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW)
+            window = None
             try:
                 window = NativeWindow(game)
                 wait_until(window.find, args.startup_timeout, "No visible, correctly titled game HWND appeared for the launched PID.")
@@ -418,50 +542,32 @@ def run(args, output, trace):
                                                          args.startup_timeout, args.case != "vacant-fullscreen", trace)
                 trace["gameplay_geometry"] = window.geometry()
                 require(trace["gameplay_geometry"]["client"] == original["client"], "The physical client changed while operating the game desk.")
-                returning = args.case in ("mixed-return-windowed", "mixed-maximized-return")
-                maximized = args.case == "mixed-maximized-return"
-                if maximized:
-                    window.post(0x0112, 0xF030)  # WM_SYSCOMMAND / SC_MAXIMIZE
-                    trace["maximized_geometry"] = wait_geometry(window, lambda g: g["maximized"] and bool(g["style"] & CAPTION),
-                                                                 "Windows did not maximize the game.")
-                if args.case != "mixed-windowed":
-                    window.f11()
-                    trace["fullscreen_geometry"] = wait_geometry(window, fullscreen, "F11 did not cover the current monitor.")
-                    time.sleep(1)
-                if returning:
-                    window.f11()
-                    target = trace["maximized_geometry"] if maximized else original
-                    def original_geometry(current):
-                        return bool(current["style"] & CAPTION) and current["maximized"] == target["maximized"] and all(
-                            abs(a-b) <= 2 for a, b in zip(current["bounds"], target["bounds"]))
-                    restored = wait_geometry(window, original_geometry, f"F11 did not restore the original game window: {target}.")
-                    trace["restored_geometry"] = restored
-                    time.sleep(1)
+                exercise_modes(window, trace, args.case)
                 if args.settle_seconds:
                     time.sleep(args.settle_seconds)
-                start = time.monotonic()
-                window.post(0x0010)  # WM_CLOSE
-                try:
-                    trace["exit_code"] = game.wait(timeout=args.close_timeout)
-                except subprocess.TimeoutExpired as exc:
-                    trace["timed_out"] = True
-                    raise RuntimeError(f"The game was still running {args.close_timeout:g}s after WM_CLOSE.") from exc
-                finally:
-                    trace["seconds_after_close"] = round(time.monotonic() - start, 3)
-                require(trace["exit_code"] == 0, f"The game exited with code {trace['exit_code']}.")
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+                trace["activity_error"] = str(exc)
             finally:
-                if game.poll() is None:
-                    game.kill()
-                    game.wait(timeout=10)
-                    trace["forced_cleanup"] = True
+                try:
+                    close_game(window, game, args.close_timeout, trace)
+                finally:
+                    if game.poll() is None:
+                        game.kill()
+                        trace["forced_cleanup_exit_code"] = game.wait(timeout=10)
+                        trace["forced_cleanup"] = True
     raw = (output / "native.log").read_text(encoding="utf-8", errors="replace")
     driver = re.search(r"^.*Forward\+.*Using Device.*$", raw, re.MULTILINE)
-    require(driver, "The shipped game did not report its Forward+ rendering device.")
-    trace["renderer"] = driver.group(0).strip()
+    errors = [error for error in (trace.get("activity_error"), trace["native_close"].get("error")) if error]
+    if driver:
+        trace["renderer"] = driver.group(0).strip()
+    else:
+        errors.append("The shipped game did not report its Forward+ rendering device.")
     issues = [line for line in raw.splitlines() if any(term in line for term in (
         "SCRIPT ERROR", "SHADER ERROR", "ObjectDB instances were leaked", "resources still in use", "RID allocations of type"))]
     trace["engine_errors"] = issues
-    require(not issues, "The game reported engine errors during the run: " + " | ".join(issues[:4]))
+    if issues:
+        errors.append("The game reported engine errors during the run: " + " | ".join(issues[:4]))
+    require(not errors, " | ".join(errors))
 
 
 def main():
