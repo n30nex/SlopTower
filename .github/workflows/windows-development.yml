@@ -1,0 +1,40 @@
+name: Windows development build
+on:
+  push:
+    branches: ['development/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-godot
+      - name: Build Station House
+        shell: pwsh
+        run: ./tools/Build-StationHouse.ps1 -Godot $env:TRANSIT_EDITOR
+      - name: Unpack and verify the Windows download
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $packages = @(Get-ChildItem -LiteralPath dist -Filter 'SlopTower-StationHouse-*-Windows-x64.zip' -File)
+          if ($packages.Count -ne 1) { throw 'Expected a single Windows ZIP.' }
+          $zip = $packages[0]
+          if ($zip.Name -notmatch '^SlopTower-StationHouse-(\d+\.\d+\.\d+)-Windows-x64\.zip$') { throw 'Unrecognized Windows ZIP version.' }
+          $version = $Matches[1]
+          $checksum = ((Get-Content -LiteralPath "$($zip.FullName).sha256" -Raw).Trim() -split '\s+')[0]
+          if ((Get-FileHash -LiteralPath $zip.FullName).Hash -ne $checksum) { throw 'The Windows ZIP checksum differs.' }
+          $install = Join-Path $env:RUNNER_TEMP 'StationHouse-development'
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath $install
+          ./tools/Test-StationHouseExport.ps1 -Godot $env:TRANSIT_EDITOR -GameDirectory $install -Reference "releases/station-house-$version-payload.json"
+      - name: Keep the verified development package
+        uses: actions/upload-artifact@v4
+        with:
+          name: StationHouse-Windows-x64-development
+          path: |
+            dist/SlopTower-StationHouse-*-Windows-x64.zip
+            dist/SlopTower-StationHouse-*-Windows-x64.zip.sha256
+          if-no-files-found: error
+          retention-days: 14
