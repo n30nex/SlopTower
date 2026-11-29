@@ -256,42 +256,132 @@ def prepare_window(window, trace, buttons, strict_size):
     return current
 
 
-def confirm_gameplay(window, profile, fixture, output, timeout, mixed):
-    buttons = read_json(fixture / "mixed-inputs.json")["buttons"]
-    slot = profile / "SlopTower" / "StationHouse" / "saves" / "tower-a.json"
-    # A real save from the startup desk proves it finished loading, even on a cold software GPU.
-    def save_from_desk():
-        window.click(buttons["save"])
-        time.sleep(0.20)
-        return slot.exists()
-    wait_until(save_from_desk, timeout, "The startup Save button never wrote Slot A.")
-    require(read_json(slot).get("schema") == 5, "An isolated profile should begin with a planning tower.")
+def slot_a(profile):
+    return profile / "SlopTower" / "StationHouse" / "saves" / "tower-a.json"
+
+
+def load_from_desk(window, button, timeout, trace):
+    # A slow frame can miss a click made during the splash. Only the idempotent Load action is retried.
+    # When AccessKit exposes the actual HUD, its Resume button proves the operating checkpoint is paused.
+    shell = shutil.which("powershell.exe")
+    probe = None
+    if shell:
+        expression = r"""
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName UIAutomationClient
+$game = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]__HWND__)
+if ($game.Current.ProcessId -ne __PID__) { exit 4 }
+$property = [System.Windows.Automation.AutomationElement]::NameProperty
+$scope = [System.Windows.Automation.TreeScope]::Descendants
+$resume = [System.Windows.Automation.PropertyCondition]::new($property, 'Resume')
+$open = [System.Windows.Automation.PropertyCondition]::new($property, 'Open day')
+$sawOpen = $false
+$timer = [Diagnostics.Stopwatch]::StartNew()
+do {
+    if ($game.FindFirst($scope, $resume)) { exit 0 }
+    if ($game.FindFirst($scope, $open)) { $sawOpen = $true }
+    Start-Sleep -Milliseconds 200
+} while ($timer.Elapsed.TotalSeconds -lt 8)
+if ($sawOpen) { exit 2 }
+exit 3
+"""
+        expression = expression.replace("__HWND__", str(int(window.hwnd))).replace("__PID__", str(window.game.pid))
+        probe = subprocess.Popen([shell, "-NoProfile", "-NonInteractive", "-Command", expression],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+    start = time.monotonic()
+    last_click = -2.0
+    receipt = trace["load_input"] = {"click_seconds": []}
+    try:
+        while True:
+            elapsed = time.monotonic() - start
+            if elapsed - last_click >= 2:
+                window.click(button)
+                receipt["click_seconds"].append(round(elapsed, 3))
+                last_click = elapsed
+            status = probe.poll() if probe is not None else None
+            if status == 0:
+                receipt["accessibility"] = "Resume"
+                break
+            if status == 2:
+                receipt["accessibility"] = "Open day"
+                break  # The ensuing single Save records the exact checkpoint even if the accessible label stayed stale.
+            if elapsed >= min(timeout, 12) or (elapsed >= 8 and (probe is None or status is not None)):
+                receipt["accessibility"] = "clock unavailable"
+                break
+            time.sleep(0.12)
+    finally:
+        if probe is not None and probe.poll() is None:
+            probe.kill()
+            probe.wait(timeout=5)
+    time.sleep(0.65)
+
+
+def checkpoint_differences(expected, actual):
+    differences = []
+    missing = object()
+    def summary(value):
+        if value is missing:
+            return "<missing>"
+        if isinstance(value, (list, dict)):
+            return {"type": type(value).__name__, "items": len(value)}
+        return value
+    def compare(path, left, right):
+        if isinstance(left, dict) and isinstance(right, dict):
+            for key in sorted(left.keys() | right.keys()):
+                compare(f"{path}.{key}" if path else key, left.get(key, missing), right.get(key, missing))
+        elif isinstance(left, list) and isinstance(right, list):
+            for i in range(max(len(left), len(right))):
+                compare(f"{path}[{i}]", left[i] if i < len(left) else missing, right[i] if i < len(right) else missing)
+        elif left != right:
+            differences.append({"field": path, "expected": summary(left), "actual": summary(right)})
+    compare("", {k:v for k,v in expected.items() if k != "view"}, {k:v for k,v in actual.items() if k != "view"})
+    for key in ("basement_floor", "basement_column", "map_open", "map_mode"):
+        compare("view." + key, expected.get("view", {}).get(key, missing), actual.get("view", {}).get(key, missing))
+    return differences
+
+
+def confirm_gameplay(window, profile, fixture, output, timeout, mixed, trace):
+    metrics = read_json(fixture / "mixed-inputs.json")
+    buttons = metrics["buttons"]
+    slot = slot_a(profile)
     if not mixed:
+        def save_vacant():
+            if not slot.exists():
+                window.click(buttons["save"])
+                time.sleep(0.65)
+            return slot.is_file()
+        wait_until(save_vacant, timeout, "The startup Save button never wrote Slot A.")
+        require(read_json(slot).get("schema") == 5, "An isolated profile should begin with a planning tower.")
         return {"vacant_slot_written": True}
 
-    source = fixture / "mixed-occupied.json"
+    source = output / "expected.json"
     expected = read_json(source)
-    metrics = read_json(fixture / "mixed-inputs.json")
-    require(expected.get("schema") == 6 and metrics["depth"] == 3 and metrics["parked"] > 0 and
-            metrics["underground_people"] > 0 and metrics["people"] >= metrics["underground_people"],
-            "The seed must contain an occupied B3 operating checkpoint.")
-    shutil.copyfile(source, slot)
-    original_write = slot.stat().st_mtime_ns
-    window.click(buttons["load"])
-    time.sleep(0.8)
-    window.click(buttons["save"])
+    require(expected.get("schema") == 6 and expected["elapsed_ticks"] == metrics["elapsed_ticks"] and
+            metrics["depth"] == 3 and metrics["parked"] > 0 and metrics["underground_people"] > 0 and
+            metrics["people"] >= metrics["underground_people"], "The seed must contain an occupied B3 operating checkpoint.")
     backup = slot.with_suffix(".json.bak")
-    wait_until(lambda: slot.exists() and slot.stat().st_mtime_ns != original_write and backup.exists(),
-               timeout, "The real game did not rewrite the loaded Slot A.")
-    require(backup.read_bytes() == source.read_bytes(), "The normal Save path did not back up the fixture.")
+    require(slot.read_bytes() == source.read_bytes() and not backup.exists(), "Slot A changed before the Load action.")
+    original_write = slot.stat().st_mtime_ns
+    load_from_desk(window, buttons["load"], timeout, trace)
+    require(slot.stat().st_mtime_ns == original_write and not backup.exists(), "The real Load action unexpectedly modified the seed.")
+    trace["occupied_save_clicks"] = 1
+    window.click(buttons["save"])
+    try:
+        wait_until(lambda: slot.is_file() and slot.stat().st_mtime_ns != original_write and backup.is_file(),
+                   timeout, "The single native Save click did not rewrite the operating slot with a backup.")
+    finally:
+        if slot.is_file():
+            shutil.copyfile(slot, output / "roundtrip.json")
+        if backup.is_file():
+            shutil.copyfile(backup, output / "backup.json")
     saved = read_json(slot)
-    require(saved.get("dawn") == expected["dawn"] and saved.get("checksum") == expected["checksum"] and
-            saved.get("elapsed_ticks") == expected["elapsed_ticks"] == metrics["elapsed_ticks"],
-            "The operating checkpoint changed during the paused Load/Save round trip.")
-    for key in ("basement_floor", "basement_column", "map_open", "map_mode"):
-        require(saved["view"].get(key) == expected["view"].get(key), f"The restored view changed {key}.")
+    differences = checkpoint_differences(expected, saved)
+    (output / "checkpoint-diff.json").write_text(json.dumps(differences, indent=2) + "\n", encoding="utf-8")
+    trace["checkpoint"] = {"expected_sha256": sha256(source), "actual_sha256": sha256(slot), "backup_sha256": sha256(backup),
+                           "difference_count": len(differences), "first_differences": differences[:8]}
+    require(backup.read_bytes() == source.read_bytes(), "The normal Save path did not back up the exact original fixture.")
+    require(not differences, "The paused Load/Save checkpoint has differing fields: " + ", ".join(d["field"] for d in differences[:8]))
     require(saved["view"]["map_open"] and saved["view"]["basement_floor"] < 0, "The occupied basement and map must be visible.")
-    shutil.copyfile(slot, output / "roundtrip.json")
     return {key: metrics[key] for key in ("depth", "parked", "people", "underground_people", "clock_minute", "elapsed_ticks")}
 
 
@@ -308,6 +398,11 @@ def run(args, output, trace):
     if args.audio_driver:
         command.extend(["--audio-driver", args.audio_driver])
     with isolated_profile() as profile:
+        if args.case != "vacant-fullscreen":
+            slot = slot_a(profile)
+            slot.parent.mkdir(parents=True)
+            shutil.copyfile(args.fixture_directory / "mixed-occupied.json", output / "expected.json")
+            shutil.copyfile(output / "expected.json", slot)
         environment = {**os.environ, "APPDATA": str(profile)}
         with (output / "native.log").open("wb") as log:
             game = subprocess.Popen(command, cwd=executable.parent, env=environment, stdout=log,
@@ -320,7 +415,7 @@ def run(args, output, trace):
                                           args.require_reference_size)
                 trace["initial_geometry"] = original
                 trace["loaded_state"] = confirm_gameplay(window, profile, args.fixture_directory, output,
-                                                         args.startup_timeout, args.case != "vacant-fullscreen")
+                                                         args.startup_timeout, args.case != "vacant-fullscreen", trace)
                 trace["gameplay_geometry"] = window.geometry()
                 require(trace["gameplay_geometry"]["client"] == original["client"], "The physical client changed while operating the game desk.")
                 returning = args.case in ("mixed-return-windowed", "mixed-maximized-return")
@@ -365,6 +460,7 @@ def run(args, output, trace):
     trace["renderer"] = driver.group(0).strip()
     issues = [line for line in raw.splitlines() if any(term in line for term in (
         "SCRIPT ERROR", "SHADER ERROR", "ObjectDB instances were leaked", "resources still in use", "RID allocations of type"))]
+    trace["engine_errors"] = issues
     require(not issues, "The game reported engine errors during the run: " + " | ".join(issues[:4]))
 
 
@@ -398,11 +494,16 @@ def main():
         trace["error"] = str(exc)
     finally:
         logfile = output / "native.log"
-        if logfile.exists() and "renderer" not in trace:
-            for line in logfile.read_text(encoding="utf-8", errors="replace").splitlines():
-                if "Forward+" in line and "Using Device" in line:
-                    trace["renderer"] = line.strip()
-                    break
+        if logfile.exists():
+            log_lines = logfile.read_text(encoding="utf-8", errors="replace").splitlines()
+            trace["leak_details"] = [line.strip() for line in log_lines if any(term in line for term in (
+                "ObjectDB instances were leaked", "resources still in use", "RID allocations of type",
+                "Leaked instance:", "Resource still in use:", "Orphan StringName:"))]
+            if "renderer" not in trace:
+                for line in log_lines:
+                    if "Forward+" in line and "Using Device" in line:
+                        trace["renderer"] = line.strip()
+                        break
         (output / "lifecycle.json").write_text(json.dumps(trace, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(trace), flush=True)
         print(f"Native lifecycle evidence: {output}")
