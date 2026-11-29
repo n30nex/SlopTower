@@ -158,6 +158,9 @@ func _write_preferences() -> void:
 
 func _exit_tree() -> void:
 	_write_preferences()
+	release_voices()
+
+func release_voices() -> void:
 	for voice in _voices:
 		voice.stop()
 		voice.stream = null

@@ -5,19 +5,22 @@ static func unit_name(house, unit: int) -> String:
 	if unit >= house.rooms.size(): return "Station"
 	return "%s %s" % [house.rooms[unit],house.layout.address(unit)]
 
+static func time_of_day(minute: int) -> String:
+	return "%02d:%02d" % [minute/60,posmod(minute,60)]
+
 static func city_review(house, visit: Dictionary) -> String:
 	var lines := PackedStringArray()
-	lines.append("%s · %s" % [visit.inspector,unit_name(house,int(visit.target))])
+	var room := "%s %s" % [visit.target_kind,house.layout.address(int(visit.target))]
+	lines.append("%s · %s" % [visit.inspector,room])
 	if not str(visit.reason).is_empty(): lines.append(str(visit.reason))
 	var measures := PackedStringArray()
 	if int(visit.visited_at)>=0:
-		var arrival_minute := int(visit.visited_at)
-		measures.append("Room %02d:%02d" % [arrival_minute/60,posmod(arrival_minute,60)])
+		measures.append("Room "+time_of_day(int(visit.visited_at)))
 	if int(visit.returned_at)>=0:
-		var return_minute := int(visit.returned_at)
-		measures.append("Lobby %02d:%02d" % [return_minute/60,posmod(return_minute,60)])
+		measures.append("Lobby "+time_of_day(int(visit.returned_at)))
 	if int(visit.score)>=0: measures.append("Service %d/100" % int(visit.score))
-	if int(visit.wait_s)>0: measures.append("%d s lift wait" % int(visit.wait_s))
+	if int(visit.person)>=0 or str(visit.state) in ["passed","denied"]:
+		measures.append("%d s lift wait" % int(visit.wait_s))
 	if not measures.is_empty(): lines.append(" · ".join(measures))
 	return "\n".join(lines)
 

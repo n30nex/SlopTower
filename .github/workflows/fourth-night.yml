@@ -17,6 +17,11 @@ jobs:
         with:
           path: previous-game
           ref: 8ec994de977bb244a6cc8548ea43c3912576c516
+      - name: Check out Fourth night for mid-show compatibility
+        uses: actions/checkout@v4
+        with:
+          path: previous-concert-game
+          ref: 3c321a19c3b76ef6b70f56342f5fb1cf10a691f8
       - name: Export the game independently twice
         shell: pwsh
         run: |
@@ -50,6 +55,17 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $fixture)) { throw 'Could not produce a genuine old concert save.' }
           & $env:TRANSIT_EDITOR --headless --main-pack (Join-Path $env:CIVIC_INSTALL 'SlopTower.pck') --script $script -- resume $fixture
           if ($LASTEXITCODE -ne 0) { throw 'A historical performance failed to resume.' }
+      - name: Restore an operating Fourth night career into City inspection
+        shell: pwsh
+        run: |
+          $script = (Resolve-Path ./tools/Check-CivicMigration.gd).Path
+          $old = Join-Path $env:RUNNER_TEMP 'genuine-fourth-night-checkpoints.json'
+          & $env:TRANSIT_EDITOR --headless --path ./previous-concert-game/benchmark --import
+          if ($LASTEXITCODE -ne 0) { throw 'Prior career import failed.' }
+          & $env:TRANSIT_EDITOR --headless --path ./previous-concert-game/benchmark --script $script -- write $old
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $old)) { throw 'Missing historical show checkpoints.' }
+          & $env:TRANSIT_EDITOR --headless --main-pack (Join-Path $env:CIVIC_INSTALL 'SlopTower.pck') --script $script -- resume $old
+          if ($LASTEXITCODE -ne 0) { throw 'The operating concert or its accounts changed.' }
       - name: Run a second district inspection at 1080p
         shell: pwsh
         run: |

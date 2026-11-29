@@ -44,6 +44,9 @@ func run():
 		var harbour := site=="waterfront"
 		expect(h.receipt.show_attendance==(9 if harbour else 8) and alternate.receipt.show_attendance==(24 if harbour else 18), "Arrivals and paid seats respond to the advertised show")
 		expect(alternate.cash-h.cash==(273 if harbour else 138), "The changed booking earns the matched district gain after fees")
+	station.set_process(false)
+	station.sound.release_voices()
+	await create_timer(0.45,true,false,true).timeout
 	station.queue_free()
 	await process_frame
 	await process_frame

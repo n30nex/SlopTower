@@ -205,7 +205,11 @@ func verify():
 	if check(DirAccess.make_dir_recursive_absolute(save_directory)==OK,"Create isolated player save slots"):
 		if capture_directory.is_empty() or check(DirAccess.make_dir_recursive_absolute(capture_directory)==OK,"Create the native screenshot directory"):
 			check(await play(),"Run the complete program selection, admission and receipt path")
-	if is_instance_valid(station): station.queue_free()
+	if is_instance_valid(station):
+		station.set_process(false)
+		station.sound.release_voices()
+		await create_timer(0.45,true,false,true).timeout
+		station.queue_free()
 	await process_frame
 	await create_timer(.4,true,false,true).timeout
 	for entry in DirAccess.get_files_at(save_directory): DirAccess.remove_absolute(save_directory.path_join(entry))

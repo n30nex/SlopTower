@@ -124,13 +124,14 @@ static func explanation(record: Dictionary) -> String:
 
 func status(h, unit := -1) -> Dictionary:
 	var record: Dictionary=live if not live.is_empty() else last
-	if h.phase<0 and pending>=0: record={"stage":"booked","unit":pending,"day":h.day}
+	if h.phase<0 and pending>=0: record={"stage":"booked","unit":pending,"kind":h.rooms[pending],"day":h.day}
 	var state: String=record.get("stage","idle")
 	var waited: int=record.get("wait_s",0)
 	if h.phase>=0 and person>=0 and not live.is_empty():
 		var shift: Dictionary=h.tenant_query.person(h,person)
 		waited=shift.get("wait_s",waited)
 	return {"inspector":inspector_name(h.site_id),"state":state,"target":record.get("unit",-1),"person":person,
+		"target_kind":record.get("kind",""),"last_kind":last.get("kind",""),
 		"reason":explanation(record),"score":record.get("score",-1),"evidence":record.get("evidence",""),
 		"wait_s":waited,"visited_at":record.get("visited_at",-1),"returned_at":record.get("returned_at",-1),
 		"grant":GRANT,"last_grant":last.get("grant",0),"endorsed":endorsed,"can_book":can_book(h,unit),

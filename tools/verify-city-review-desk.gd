@@ -11,6 +11,23 @@ func _initialize():
 		if arg.begins_with("--inspection-capture="): capture_directory=arg.trim_prefix("--inspection-capture=")
 	verify.call_deferred()
 
+func pick_review_bay(unit: int) -> bool:
+	var map=station.overview
+	press(station.map_button)
+	await process_frame
+	if not check(map.is_open(),"Open the map to select another occupied room"): return false
+	var layout=station.house.layout
+	var center: float=layout.column_of(unit)+layout.width(unit)*.5
+	var floor_center: float=layout.floor_of(unit)+.5
+	var point: Vector2=map.canvas.get_global_transform()*map.canvas.map_point(center,floor_center)
+	click_at(point)
+	await process_frame
+	if map.is_open():
+		press(station.map_button)
+		await process_frame
+	if not check(station.selected==unit,"Select the real room by its map footprint"): return false
+	return await reveal(station.city_review.book_button)
+
 func open_career() -> bool:
 	await scene()
 	press(station.manage_button)
@@ -39,6 +56,14 @@ func open_career() -> bool:
 	await process_frame
 	if not check(h.civic.status(h,target).state=="booked" and h.civic.status(h,target).target==target and panel.book_button.text=="Cancel booking",
 		"Enter books the selected upstairs room without another modal"): return false
+	if not await pick_review_bay(2): return false
+	if not check(panel.book_button.text=="Move booking here" and panel.details.text.contains(h.layout.address(target)),
+		"Selecting an eligible apartment identifies the existing office appointment before any replacement"): return false
+	press(panel.book_button)
+	if not check(h.civic.status(h,2).target==2 and not h.civic.status(h,2).can_book,"Moving the review schedules just the selected apartment"): return false
+	if not await pick_review_bay(target): return false
+	press(panel.book_button)
+	if not check(h.civic.status(h,target).target==target and panel.book_button.text=="Cancel booking","Return the single appointment to Office 03A"): return false
 	press(panel.book_button)
 	await process_frame
 	if not check(h.civic.status(h,target).state=="idle" and h.cash==initial_cash,"The same planning control cancels the optional visit without spending"): return false
@@ -185,7 +210,15 @@ func passed() -> bool:
 	if not check(h.civic.status(h,target).endorsed and h.cash==cash,"Reloading the signed inspection never posts the grant a second time"): return false
 	press(station.open_button)
 	if not await finish_day(): return false
-	return check(not h.receipt.has("civic_grant") and h.cash==cash+h.receipt.net,"An ordinary later day closes without an extra inspection or grant")
+	if not check(not h.receipt.has("civic_grant") and h.cash==cash+h.receipt.net,"An ordinary later day closes without an extra inspection or grant"): return false
+	if not await tab("Bay") or not await reveal(station.clear_button): return false
+	press(station.clear_button)
+	await process_frame
+	if not check(h.rooms[target]=="Empty" and not station.city_review.visible,"Clearing the old office removes its room-level inspection actions"): return false
+	press(station.manage_button)
+	await process_frame
+	return check(station.city_desk.details.text.contains("Office "+h.layout.address(target)) and not station.city_desk.room_button.visible,
+		"The filed city record retains the original office and does not redirect to a vacant bay")
 
 func play() -> bool:
 	if not await open_career() or not await denied() or not await fix_service(): return false
@@ -201,7 +234,11 @@ func verify():
 	if check(DirAccess.make_dir_recursive_absolute(save_directory)==OK,"Create isolated city inspection save slots"):
 		if capture_directory.is_empty() or check(DirAccess.make_dir_recursive_absolute(capture_directory)==OK,"Create the native gallery directory"):
 			check(await play(),"Run the optional city inspection from the picker through booked, denied, repaired, followed and settled")
-	if is_instance_valid(station): station.queue_free()
+	if is_instance_valid(station):
+		station.set_process(false)
+		station.sound.release_voices()
+		await create_timer(0.45,true,false,true).timeout
+		station.queue_free()
 	await process_frame
 	await create_timer(.4,true,false,true).timeout
 	for filename in DirAccess.get_files_at(save_directory): DirAccess.remove_absolute(save_directory.path_join(filename))
