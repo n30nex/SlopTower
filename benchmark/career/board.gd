@@ -5,11 +5,16 @@ const InteriorArt = preload("res://career/interior_art.gd")
 const ServiceEquipment = preload("res://career/art/service_equipment.gd")
 const Actors = preload("res://career/actors.gd")
 const Plan = preload("res://career/floor_plan.gd")
+const SubgradeArt = preload("res://career/art/subgrade_art.gd")
 const DETAIL_SPAN := 105.0
+const HALL_ROW_SEATS := 10
 const EXPRESS_INK := Color("#63bdaf")
 const BANK_INKS := [Color("#a993d5"),Color("#85b4d5"),Color("#dd977e"),Color("#adc67e")]
 
 var house
+var subgrade := SubgradeArt.new()
+var native_soil := []
+var basement_cell := Vector2i(0,0)
 var architecture: Node3D
 var sign_parent: Node3D
 var outer_city := Node3D.new()
@@ -69,6 +74,7 @@ func setup(model):
 	add_child(lighting)
 	lighting.setup(camera)
 	sky_art.install(lighting)
+	subgrade.setup(self)
 	build_city()
 	var moving_tread := Shader.new()
 	moving_tread.code = "shader_type spatial;
@@ -97,7 +103,7 @@ func setup(model):
 	prepare_dynamic(doors,cube,house.LEVELS*8,false)
 	markers = MultiMeshInstance3D.new()
 	prepare_dynamic(markers,cube,house.LEVELS,false)
-	var bounds := AABB(Vector3(Plan.WEST*Plan.TILE-4,-5,-8),Vector3((Plan.EAST-Plan.WEST)*Plan.TILE+8,house.LEVELS*H+16,24))
+	var bounds := AABB(Vector3(Plan.WEST*Plan.TILE-4,-3*H-2,-8),Vector3((Plan.EAST-Plan.WEST)*Plan.TILE+8,(house.LEVELS+3)*H+16,24))
 	for node: MultiMeshInstance3D in [people,belongings,repair_tools,doors,car_mesh,markers]: node.multimesh.custom_aabb = bounds
 	add_child(bank_labels)
 	bank_labels.draw.connect(draw_bank_labels)
@@ -159,17 +165,17 @@ func build_city():
 					var target: Array = lit_windows if (i+col+tier+layer*7)%3 != 0 else blocks
 					box(target,x+col*width*0.29,tier*2.9,z+3.54,width*0.18,1.25,0.1,facade.darkened(0.16))
 	# A continuous soil section grounds even the empty parcel when the camera is low.
-	box(blocks,0,-305,-9,580,610,25,Color("#485756"))
-	box(blocks,0,-3.65,-8.3,300,2.6,23.9,Color("#586766"))
-	box(blocks,0,-6.1,-8.3,300,1.55,24.0,Color("#64706a"))
+	box(native_soil,0,-305,-9,580,610,25,Color("#485756"))
+	box(native_soil,0,-3.65,-8.3,300,2.6,23.9,Color("#586766"))
+	box(native_soil,0,-6.1,-8.3,300,1.55,24.0,Color("#64706a"))
 	for seam in 54:
 		var px := -132.0+seam*5.1+rng.randf_range(-1.3,1.3)
 		var py := rng.randf_range(-16.5,-7.4)
-		box(blocks,px,py,3.56,rng.randf_range(.45,2.7),rng.randf_range(.10,.24),.14,Color("#67716a"))
-	box(blocks,0,-.31,.5,(Plan.EAST-Plan.WEST)*Plan.TILE,.38,8.5,Color("#647b78"))
-	box(blocks,0,-1.35,0,43,2.4,10.2,DARK)
+		box(native_soil,px,py,3.56,rng.randf_range(.45,2.7),rng.randf_range(.10,.24),.14,Color("#67716a"))
+	box(native_soil,0,-.31,.5,(Plan.EAST-Plan.WEST)*Plan.TILE,.38,8.5,Color("#647b78"))
+	box(native_soil,0,-1.35,0,43,2.4,10.2,DARK)
 	for x in range(-19,20,4):
-		box(blocks,x,-1.4,5.17,3.1,0.75,0.11,Color("#8faeaa"))
+		box(native_soil,x,-1.4,5.17,3.1,0.75,0.11,Color("#8faeaa"))
 	batch(blocks,self)
 	batch(lit_windows,self).material_override = sky_art.glass
 	add_child(outer_city)
@@ -198,6 +204,10 @@ func build_city():
 
 func floor_plate(parts: Array, f: int, y: float, west: float, east: float, height: float, depth: float, ink: Color):
 	var cuts: Array[float] = []
+	if f <= 0:
+		for room: Dictionary in house.substructure.facilities:
+			if room.kind == "Access passage" and room.depth == 1-f:
+				cuts.append(Plan.world_x(room.column))
 	if f>0 and house.stairs[f-1]: cuts.append(house.layout.stair_x(f-1))
 	if f>0 and house.transport.escalator_links[f-1]: cuts.append(house.layout.escalator_x(f-1))
 	var center := (west+east)*.5
@@ -223,6 +233,7 @@ func rebuild():
 		architecture.queue_free()
 	architecture = Node3D.new()
 	add_child(architecture)
+	subgrade.rebuild(architecture,native_soil)
 	if not house.layout.street_ready(house): StreetSite.install(self,architecture)
 	groups.clear()
 	var express_top: int = house.transport.express_stops.rfind(true)
@@ -281,7 +292,9 @@ func rebuild():
 	if not framed:
 		fit_tower(true)
 	update_visible_geometry()
-	highlight(picked)
+	if basement_cell.y < 0 and house.substructure.covers(-basement_cell.y,basement_cell.x,basement_cell.x+1):
+		highlight_basement(basement_cell.y,basement_cell.x)
+	else: highlight(picked)
 	bank_labels.queue_redraw()
 	redraw_traffic()
 
@@ -309,6 +322,27 @@ func update_visible_geometry():
 			if group.end<visible_low-2*GROUP or group.start>visible_high+2*GROUP:
 				group.detail.queue_free()
 				group.detail = null
+
+static func hall_seat_position(index: int) -> Vector3:
+	var row := index / HALL_ROW_SEATS
+	var place := index % HALL_ROW_SEATS
+	var side := -1.0 if place % 2 == 0 else 1.0
+	var x := side*(1.34+(place/2)*1.12)+(row-1)*.52
+	return Vector3(x,row*.42,.26+row*1.02)
+
+func visible_hall_seats() -> Dictionary:
+	var seats := {}
+	if house.phase != 4 or not house.venues.has_show: return seats
+	var next_by_hall := {}
+	# Keep each invitation's seat as arrivals trickle in and neighbors depart.
+	for person: int in house.venues.destinations:
+		var unit: int = house.venues.destinations[person]
+		var floor_id := Plan.floor_of(unit)
+		if floor_id < visible_low or floor_id > visible_high or house.rooms[unit] != "Music Hall": continue
+		var index: int = next_by_hall.get(unit,0)
+		seats[person] = index
+		next_by_hall[unit] = index+1
+	return seats
 
 func build_detail(group: Dictionary):
 	var detail := Node3D.new()
@@ -399,13 +433,20 @@ func build_detail(group: Dictionary):
 				box(kit,x+5.69,y+1.21,.78,2.0,.15,1.15,TILE)
 				box(kit,x+5.66,y+1.50,.62,.48,.43,.28,DARK)
 			elif kind=="Music Hall":
-				for row in 2:
-					for col in [-1,0,1]:
-						var sx: float = x+col*2.32
-						var sz := .62+row*1.05
-						box(kit,sx,y+.52,sz,.94,.21,.67,Color("#96585a"))
-						box(kit,sx,y+.80,sz+.28,.94,.47,.16,Color("#96585a"))
-						box(kit,sx,y+.28,sz,.25,.37,.34,DARK)
+				var capacity: int = house.Venues.CAPACITY["Music Hall"]
+				for row in range(1,capacity/HALL_ROW_SEATS):
+					for side in 2:
+						var inner := hall_seat_position(row*HALL_ROW_SEATS+side)
+						var outer := hall_seat_position(row*HALL_ROW_SEATS+side+HALL_ROW_SEATS-2)
+						var middle := x+(inner.x+outer.x)*.5
+						var width := absf(outer.x-inner.x)+1.02
+						box(kit,middle,y+.12+inner.y*.5,inner.z,width,inner.y,1.02,Color("#9e7b66"))
+						box(kit,middle,y+.14+inner.y,inner.z+.48,width,.06,.07,Color("#e2ba86"))
+				for index in capacity:
+					var chair := hall_seat_position(index)
+					box(kit,x+chair.x,y+chair.y+.51,chair.z,.72,.16,.63,Color("#cb8377"))
+					box(kit,x+chair.x,y+chair.y+.68,chair.z+.27,.62,.26,.13,Color("#bd796e"))
+					box(kit,x+chair.x,y+chair.y+.30,chair.z,.18,.38,.31,STEEL)
 		room_scale = 1
 		room_origin = house.layout.lift_x()
 		if house.layout.lift_installed and f <= house.layout.lift_top:
@@ -511,6 +552,7 @@ func build_escalator_treads(parent: Node3D, floors: Array[int]):
 	parent.add_child(instance)
 
 func highlight(unit: int):
+	basement_cell = Vector2i.ZERO
 	picked = unit
 	var f := Plan.floor_of(unit)
 	var col: int = house.layout.column_of(unit)
@@ -519,13 +561,30 @@ func highlight(unit: int):
 	cursor.position = Vector3(house.layout.center(unit,w),f*H+0.13,4.06)
 	cursor.scale.x = maxf(1,w*Plan.TILE-.55)
 
+func highlight_basement(floor_index: int, column: int):
+	basement_cell = Vector2i(column,floor_index)
+	var plan = house.substructure
+	cursor.visible = plan.covers(-floor_index,column,column+1)
+	if not cursor.visible: return
+	var found: Dictionary = plan.facility_at(-floor_index,column)
+	var first: int = found.get("column",column)
+	var tiles: int = found.get("width",1)
+	cursor.position = Vector3((first+tiles*.5)*Plan.TILE,floor_index*H+.21,4.06)
+	cursor.scale.x = tiles*Plan.TILE-.24
+
 func fit_tower(instant := false):
 	camera_navigated.emit()
 	var aspect := get_viewport().get_visible_rect().size.aspect()
-	var width: float = (house.layout.right[0]-house.layout.left[0])*Plan.TILE
+	var west: int = house.layout.left[0]
+	var east: int = house.layout.right[0]
+	var depth := subgrade.deepest()
+	for d in range(1,depth+1):
+		west = mini(west,house.substructure.left[d])
+		east = maxi(east,house.substructure.right[d])
+	var width: float = (east-west)*Plan.TILE
 	if width == 0: width = 54.0
-	goal_span = maxf((width+4.5) / maxf(0.55,aspect*0.73),house.floors_built*H*1.24+5)
-	goal_focus = Vector2((house.layout.left[0]+house.layout.right[0])*Plan.TILE*.5,house.floors_built*H*0.48)
+	goal_span = maxf((width+4.5) / maxf(0.55,aspect*0.73),(house.floors_built+depth)*H*1.24+5)
+	goal_focus = Vector2((west+east)*Plan.TILE*.5,-depth*H+(house.floors_built+depth)*H*.48)
 	if not house.layout.street_ready(house): goal_focus.y = minf(H+5.0,goal_span*.20)
 	if instant:
 		span = goal_span
@@ -536,7 +595,8 @@ func fit_tower(instant := false):
 func focus_bay():
 	camera_navigated.emit()
 	goal_span = 13.0
-	goal_focus = Vector2(cursor.position.x,(Plan.floor_of(picked)+0.5)*H)
+	var floor_id := basement_cell.y if basement_cell.y < 0 else Plan.floor_of(picked)
+	goal_focus = Vector2(cursor.position.x,(floor_id+0.5)*H)
 
 func apply_camera():
 	var aspect := get_viewport().get_visible_rect().size.aspect()
@@ -550,7 +610,7 @@ func apply_camera():
 
 func camera_step(delta: float):
 	goal_focus.x = clampf(goal_focus.x,Plan.WEST*Plan.TILE,Plan.EAST*Plan.TILE)
-	goal_focus.y = clampf(goal_focus.y,-2,house.floors_built*H+6)
+	goal_focus.y = clampf(goal_focus.y,-house.substructure.DEPTHS*H-2,house.floors_built*H+6)
 	var k := 1.0-exp(-15.0*delta)
 	if focus.distance_squared_to(goal_focus) > 0.000001 or absf(span-goal_span) > 0.0001:
 		focus = focus.lerp(goal_focus,k)
@@ -585,6 +645,7 @@ func grid_cell(point: Vector2) -> Vector2i:
 	return Vector2i(floori(hit.x/Plan.TILE),floori(hit.y/H))
 
 func carried_item(trip: Array) -> int:
+	if trip[0]==house.civic.person: return Actors.FIELD_FOLIO
 	if house.maintenance.by_person.has(trip[0]): return Actors.TOOL_CASE
 	if span>38.0: return Actors.EMPTY_HANDS
 	var person: int = trip[0]
@@ -603,6 +664,7 @@ func actor(id: int, action: int, pos: Vector3, yaw: float, can_pick:=true, carry
 	var basis := Basis(Vector3.UP,yaw).scaled(Vector3(1,height,1))
 	var transform := Transform3D(basis,pos)
 	var coat: Color = Actors.SERVICE_COAT if carry==Actors.TOOL_CASE or action==Actors.REPAIR else SHIRTS[id%SHIRTS.size()]
+	if carry==Actors.FIELD_FOLIO: coat = Actors.INSPECTOR_COAT
 	var pose := actors.pose_color(id,action,coat,carry)
 	people.multimesh.set_instance_transform(actor_count,transform)
 	people.multimesh.set_instance_custom_data(actor_count,pose)
@@ -641,6 +703,9 @@ func person_at(point: Vector2) -> int:
 	return closest
 
 func traveler_target(person_id: int, alpha: float) -> Vector2:
+	if not house.concourse.on_surface(person_id):
+		var position_at_gate := concourse_target(person_id,alpha)
+		if position_at_gate.is_finite(): return position_at_gate
 	if visible_people.has(person_id):
 		var body: Vector3 = visible_people[person_id]
 		return Vector2(body.x,body.y)
@@ -669,6 +734,33 @@ func traveler_target(person_id: int, alpha: float) -> Vector2:
 		elif state in [sim.WALK_OUT,sim.DONE]:
 			unit = house.trips[id][2]
 	return Vector2(house.layout.center(unit),(Plan.floor_of(unit)+.4)*H)
+
+func concourse_target(person_id: int, _alpha: float) -> Vector2:
+	var row: Dictionary = house.concourse.person(house,person_id)
+	if row.is_empty() or house.concourse.on_surface(person_id): return Vector2(INF,INF)
+	var foot := concourse_foot(row)
+	return Vector2(foot.x,foot.y+.82)
+
+func concourse_foot(row: Dictionary) -> Vector3:
+	var floor_position: float = row.floor
+	var column: float = row.column
+	var x := (column+.5)*Plan.TILE
+	var step := fposmod(floor_position,1.0)
+	if step > .01 and step < .99:
+		var direction := 1.0 if -floori(floor_position)%2 else -1.0
+		x += direction*(step-.5)*3.75*smoothstep(0,.12,step)*(1.0-smoothstep(.88,1,step))
+	return Vector3(x,floor_position*H+.27,1.42+(int(row.person)%4)*.33)
+
+func draw_concourse_people():
+	for row: Dictionary in house.concourse.underground_people(house):
+		var person: int = row.person
+		var level: float = row.floor
+		var foot := concourse_foot(row)
+		var moving: bool = row.state in ["inbound","outbound"]
+		var action := Actors.IDLE
+		if moving: action = Actors.CLIMB if absf(level-roundf(level))>.05 else Actors.WALK
+		var face := -1.2 if row.state=="outbound" else 1.2
+		actor(person,action,foot,face,true,Actors.FOLIO if person%3==0 else Actors.EMPTY_HANDS)
 
 func approach_mode(id: int) -> int:
 	var planned: int = sim.approach_mode(id)
@@ -709,6 +801,7 @@ func reserve_instances(mesh: MultiMesh, required: int):
 		mesh.visible_instance_count = 0
 
 func redraw_traffic(alpha := 1.0, motion_time := 0.0):
+	subgrade.update(2.0*clampf(alpha,0,.999) if house.phase>=0 else 0.0)
 	sky_art.update_clock(lighting.last_minute,lighting.night)
 	interior_art.set_motion(motion_time,lighting.last_minute)
 	if sim != house.sim: bank_labels.queue_redraw()
@@ -742,12 +835,17 @@ func redraw_traffic(alpha := 1.0, motion_time := 0.0):
 			if actor_count == people.multimesh.instance_count or id >= house.trips.size():
 				break
 			var trip: Array = house.trips[id]
+			if not house.concourse.on_surface(trip[0]): continue
 			var state: int = sim.state[id]
 			var unit: int = trip[2] if state == sim.WALK_OUT else trip[1]
 			var room_x: float = house.layout.center(unit) + (id%7-3)*0.49
 			var room_z := 1.3+(id%5)*.36
 			if house.maintenance.by_person.has(trip[0]):
 				var spot := technician_spot(trip[0],unit,state==sim.WALK_OUT and unit!=0)
+				room_x = spot.x
+				room_z = spot.z
+			elif trip[0]==house.civic.person:
+				var spot := inspector_spot(unit)
 				room_x = spot.x
 				room_z = spot.z
 			var bank: int = sim.bank_for[id]
@@ -817,6 +915,7 @@ func redraw_traffic(alpha := 1.0, motion_time := 0.0):
 				face = 1.46 if left_to_right==going_up else -1.46
 				action = Actors.IDLE
 			actor(int(trip[0]),action,Vector3(x,y,z),face,true,carried_item(trip))
+	var hall_seats := visible_hall_seats()
 	var seated := PackedInt32Array()
 	seated.resize(house.rooms.size())
 	if house.phase < 0:
@@ -827,7 +926,14 @@ func redraw_traffic(alpha := 1.0, motion_time := 0.0):
 					for p in house.occupancy[unit]: located.append(unit)
 	var watched_unit := located[watched_person] if house.phase>=0 and watched_person>=0 and watched_person<located.size() else -1
 	for p in located.size():
+		if house.phase >= 0 and not house.concourse.on_surface(p): continue
 		var unit := located[p]
+		if unit>=0 and house.phase>=0 and p==house.civic.person:
+			var level := Plan.floor_of(unit)
+			if level>=visible_low and level<=visible_high and (unit!=0 or p==watched_person):
+				var checking: bool = unit!=0 and house.civic.live.get("stage","")=="onsite"
+				actor(p,Actors.REVIEW if checking else Actors.IDLE,inspector_spot(unit),-.30,true,Actors.FIELD_FOLIO)
+			continue
 		if unit>=0 and house.phase>=0 and house.maintenance.by_person.has(p):
 			var level := Plan.floor_of(unit)
 			if level>=visible_low and level<=visible_high: draw_technician(p,unit)
@@ -839,6 +945,16 @@ func redraw_traffic(alpha := 1.0, motion_time := 0.0):
 		if house.phase >= 0 and house.get("crew_by_person") != null and house.crew_by_person.has(p):
 			cleaning = house.operations.is_cleaning_staff(house.crew_by_person[p])
 			if not cleaning: sleeping = false
+		if kind == "Music Hall" and not cleaning:
+			if hall_seats.has(p) and house.venues.destinations[p] == unit:
+				var chair := hall_seat_position(hall_seats[p])
+				var scale_x := minf(1.5,house.layout.width(unit)*.25)
+				var on_stage: bool = house.venues.stage_cue(house,unit) >= 0
+				var feet := Vector3(house.layout.center(unit)+chair.x*scale_x,Plan.floor_of(unit)*H+chair.y+.15,chair.z)
+				if on_stage: feet.y += .18
+				var facing := PI+clampf(chair.x*.07,-.4,.4)
+				actor(p,Actors.CONCERT if on_stage else Actors.IDLE,feet,facing)
+			continue
 		var limit := 3 if sleeping else (5 if kind=="Office" else 6)
 		var reserve_last := unit==watched_unit and p<watched_person
 		if not cleaning and seated[unit]>=limit-int(reserve_last): continue
@@ -876,12 +992,6 @@ func redraw_traffic(alpha := 1.0, motion_time := 0.0):
 			z = .60+(seat/3)*.6
 			x += (seat/3)*1.32
 			facing = 2.65 if seat%2==0 else -2.55
-		elif kind=="Music Hall":
-			activity = Actors.CONCERT
-			z = .62+(seat/3)*1.05
-			x = center_x+(seat%3-1)*2.32
-			y += .18
-			facing = PI
 		else:
 			x = center_x+(seat-3.5)*2.42 if seat>=3 else x+1.55
 			z = 1.53 if seat%2==0 else 0.82
@@ -930,6 +1040,7 @@ func redraw_traffic(alpha := 1.0, motion_time := 0.0):
 			var inside := Vector3(cabin_x+(rider%2-0.5)*0.42,car_y+0.27,-1.60-(rider/2)*0.26)
 			var entrance := Vector3(cabin_x+(rider%3-1)*.39,car_y+0.19,0.87+(rider/3)*.37)
 			var trip: Array = house.trips[id]
+			if not house.concourse.on_surface(trip[0]): continue
 			actor(int(trip[0]),Actors.IDLE if boarded>=1 else Actors.WALK,entrance.lerp(inside,boarded),0 if boarded>=1 else PI,true,carried_item(trip))
 		for f in range(visible_low,visible_high+1):
 			if not sim.bank_serves(car.bank,f): continue
@@ -946,6 +1057,7 @@ func redraw_traffic(alpha := 1.0, motion_time := 0.0):
 				doors.multimesh.set_instance_color(n_doors,color.srgb_to_linear() if linear_palette else color)
 				n_doors += 1
 	doors.multimesh.visible_instance_count = n_doors
+	if subgrade.deepest() > 0 and focus.y-span*.58 < 0: draw_concourse_people()
 	people.multimesh.visible_instance_count = actor_count
 	belongings.multimesh.visible_instance_count = carried_count
 	repair_tools.multimesh.visible_instance_count = repair_tool_count
@@ -953,6 +1065,10 @@ func redraw_traffic(alpha := 1.0, motion_time := 0.0):
 	person_ring.visible = house.phase >= 0 and visible_people.has(watched_person)
 	if person_ring.visible:
 		person_ring.position = watched_foot+Vector3.UP*.06
+
+func inspector_spot(unit: int) -> Vector3:
+	var offset := minf(1.45,house.layout.width(unit)*Plan.TILE*.18)
+	return Vector3(house.layout.center(unit)+offset,Plan.floor_of(unit)*H+.16,1.48 if unit==0 else 2.18)
 
 func technician_spot(person: int, unit: int, at_cabinet: bool) -> Vector3:
 	if unit==0:

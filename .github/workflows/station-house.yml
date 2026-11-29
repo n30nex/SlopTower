@@ -2,44 +2,57 @@ name: Windows Station House
 on:
   workflow_dispatch:
   push:
-    branches: [main]
-    paths: ['releases/station-house-0.7.0.md']
+    tags: ['station-house-v[0-9]+.[0-9]+.[0-9]+']
 permissions:
   contents: write
 jobs:
   package:
     runs-on: windows-2022
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-godot
       - name: Build the Windows game
         shell: pwsh
         run: ./tools/Build-StationHouse.ps1 -Godot $env:TRANSIT_EDITOR
-      - name: Verify the candidate, publish and test a clean download
+      - name: Publish the qualified version and install the public download
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $tag = 'station-house-v0.7.0'
-          $name = 'SlopTower-StationHouse-0.7.0-Windows-x64.zip'
-          $zipPath = (Resolve-Path (Join-Path dist $name)).Path
-          $reference = 'releases/station-house-0.7.0-payload.json'
-          $candidate = Join-Path dist ([IO.Path]::GetFileNameWithoutExtension($name))
-          ./tools/Test-StationHouseExport.ps1 -Godot $env:TRANSIT_EDITOR -GameDirectory $candidate -Reference $reference
-          gh release view $tag --repo $env:GITHUB_REPOSITORY --json tagName
-          if ($LASTEXITCODE -ne 0) {
-            gh release create $tag $zipPath "$zipPath.sha256" --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title 'Station House 0.7.0 — The tower desk' --notes-file releases/station-house-0.7.0.md
-            if ($LASTEXITCODE -ne 0) { throw 'Release publication failed.' }
+          $packages = @(Get-ChildItem -LiteralPath dist -File -Filter 'SlopTower-StationHouse-*-Windows-x64.zip')
+          if ($packages.Count -ne 1 -or $packages[0].Name -notmatch '^SlopTower-StationHouse-([0-9]+\.[0-9]+\.[0-9]+)-Windows-x64\.zip$') {
+            throw 'Expected one versioned Windows game.'
           }
+          $version = $Matches[1]
+          $tag = "station-house-v$version"
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne $tag) {
+            throw "The source builds $version and the requested tag is $env:GITHUB_REF_NAME."
+          }
+          $zip = $packages[0]
+          $reference = (Resolve-Path -LiteralPath "releases/station-house-$version-payload.json").Path
+          $notes = (Resolve-Path -LiteralPath "releases/station-house-$version.md").Path
+          $folder = Join-Path $zip.DirectoryName $zip.BaseName
+          ./tools/Test-StationHouseExport.ps1 -Godot $env:TRANSIT_EDITOR -GameDirectory $folder -Reference $reference
+
+          gh release view $tag --repo $env:GITHUB_REPOSITORY --json tagName *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag $zip.FullName "$($zip.FullName).sha256" --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title "Station House $version" --notes-file $notes
+            if ($LASTEXITCODE -ne 0) { throw 'Publication failed.' }
+          }
+          $target = gh api "repos/$env:GITHUB_REPOSITORY/commits/$tag" --jq .sha
+          if ($LASTEXITCODE -ne 0 -or $target -ne $env:GITHUB_SHA) { throw 'The published tag names a different revision.' }
+
           $download = Join-Path $env:RUNNER_TEMP 'public-station-house'
-          gh release download $tag --repo $env:GITHUB_REPOSITORY --dir $download
-          if ($LASTEXITCODE -ne 0) { throw 'Release download failed.' }
-          $received = Join-Path $download $name
-          $expected = ((Get-Content -Raw "$received.sha256").Trim() -split '\s+')[0]
-          if ((Get-FileHash $received).Hash -ne $expected) { throw 'Public checksum differs.' }
-          $install = Join-Path $download 'game'
+          New-Item -ItemType Directory -Path $download -Force | Out-Null
+          $publicUrl = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/$tag/$($zip.Name)"
+          $received = Join-Path $download $zip.Name
+          Invoke-WebRequest -Uri $publicUrl -OutFile $received -MaximumRetryCount 3 -RetryIntervalSec 3
+          Invoke-WebRequest -Uri "$publicUrl.sha256" -OutFile "$received.sha256" -MaximumRetryCount 3 -RetryIntervalSec 3
+          $expected = ((Get-Content -Raw -LiteralPath "$received.sha256").Trim() -split '\s+')[0]
+          if ((Get-FileHash -LiteralPath $received).Hash -ne $expected) { throw 'The public checksum differs.' }
+          $install = Join-Path $download 'installed'
           Expand-Archive -LiteralPath $received -DestinationPath $install
           ./tools/Test-StationHouseExport.ps1 -Godot $env:TRANSIT_EDITOR -GameDirectory $install -Reference $reference
-          Write-Host 'Verified the public Windows download, career simulation, lift timetables, tower desk, tenant inspection, construction, maintenance, graphics, sound and saves.'
+          Write-Host "Verified public Windows version $version at $target."

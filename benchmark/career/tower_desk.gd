@@ -1,5 +1,6 @@
 extends RefCounted
 ## Screen-edge controls for the Station House cutaway.
+const FloorEntry = preload("res://career/floor_entry.gd")
 const Glyphs = preload("res://career/tool_glyphs.gd")
 const INK := Color("#14272c")
 const EDGE := Color("#456264")
@@ -83,11 +84,9 @@ func setup(station, surface: Control):
 	ui.button(cameras,"−",host.button_zoom.bind(1.25)).tooltip_text = "Zoom out"
 	ui.button(cameras,"+",host.button_zoom.bind(.8)).tooltip_text = "Zoom in"
 	ui.label(cameras,"Floor",16,ui.MUTED)
-	host.floor_picker = SpinBox.new()
-	host.floor_picker.min_value = 1
-	host.floor_picker.step = 1
+	host.floor_picker = FloorEntry.new()
 	host.floor_picker.custom_minimum_size.x = 76
-	host.floor_picker.tooltip_text = "Enter a floor number  [Ctrl+G]"
+	host.floor_picker.tooltip_text = "Enter a floor or basement such as B2  [Ctrl+G]"
 	cameras.add_child(host.floor_picker)
 	host.floor_picker.get_line_edit().text_submitted.connect(func(_text): host.focus_floor.call_deferred())
 	ui.button(cameras,"Go",host.focus_floor)
@@ -133,3 +132,9 @@ func build_footer():
 	host.service_scenario_button.tooltip_text = "Restore a mechanical fault in an occupied office"
 	host.rush_scenario_button = ui.button(careers,"Rush hour",host.open_rush_scenario)
 	host.rush_scenario_button.tooltip_text = "Give fifth-floor commuters a quicker trip to work"
+	host.transit_scenario_button = ui.button(careers,"Transit exchange",host.open_exchange_scenario)
+	host.transit_scenario_button.tooltip_text = "Restore the passage that links a station and garage to the tower"
+	host.fourth_scenario_button = ui.button(careers,"Fourth night",host.open_fourth_scenario)
+	host.fourth_scenario_button.tooltip_text = "Book the next program in a hall that has played three nights"
+	for control in careers.get_children():
+		if control is Button: control.focus_mode = Control.FOCUS_ALL

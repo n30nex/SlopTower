@@ -10,6 +10,12 @@ const Journey = preload("res://career/journey_details.gd")
 const Desk = preload("res://career/tower_desk.gd")
 const Overview = preload("res://career/tower_overview.gd")
 const TenantQueryPanel = preload("res://career/tenant_query_panel.gd")
+const CityReviewPanel = preload("res://career/city_review_panel.gd")
+const InspectionDay = preload("res://career/inspection_day.gd")
+const HallProgramPanel = preload("res://career/hall_program_panel.gd")
+const FloorEntry = preload("res://career/floor_entry.gd")
+const BasementPanel = preload("res://career/basement_panel.gd")
+const TransitExchange = preload("res://career/transit_exchange.gd")
 const RushHour = preload("res://career/rush_hour.gd")
 const Construction = preload("res://career/construction.gd")
 const Plan = preload("res://career/floor_plan.gd")
@@ -32,12 +38,19 @@ var ui: UI
 var desk := Desk.new()
 var overview: Overview
 var tenant_query: TenantQueryPanel
+var city_review: CityReviewPanel
+var city_desk: CityReviewPanel
+var hall_program: HallProgramPanel
 var dock: PanelContainer
 var map_button: Button
 var manage_button: Button
 var close_inspector_button: Button
 var population: Label
 var rush_scenario_button: Button
+var transit_scenario_button: Button
+var fourth_scenario_button: Button
+var basement_panel: BasementPanel
+var selected_basement := Vector2i.ZERO
 var sizing_dock := false
 var treasury: Label
 var calendar: Label
@@ -136,7 +149,7 @@ var gallery_checks := {}
 var gallery_start_day := 0
 var site_picker
 var site_label: Label
-var floor_picker: SpinBox
+var floor_picker: FloorEntry
 var construction: Construction
 var start_vacant := true
 var bay_actions: VBoxContainer
@@ -147,6 +160,13 @@ var condo_scenario_button: Button
 var service_scenario_button: Button
 var fit_out_options: VBoxContainer
 
+func install_window_shutdown():
+	var scene_tree := get_tree()
+	if scene_tree.current_scene != self or scene_tree.root.has_node("StationWindowShutdown"): return
+	var shutdown := preload("res://career/window_shutdown.gd").new()
+	shutdown.name = "StationWindowShutdown"
+	scene_tree.root.add_child(shutdown)
+
 func _ready():
 	if "--verify" in OS.get_cmdline_user_args():
 		verification = true
@@ -154,6 +174,7 @@ func _ready():
 		print(JSON.stringify({"errors": errors, "passed": errors.is_empty()}))
 		get_tree().quit(0 if errors.is_empty() else 1)
 		return
+	if DisplayServer.get_name() == "Windows": install_window_shutdown.call_deferred()
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--photo=") or arg.begins_with("--visual-check=") or arg == "--starter-tower": start_vacant = false
 	if start_vacant:
@@ -214,6 +235,11 @@ func _ready():
 	var accounts := make_tab(tabs,"Accounts")
 	bay_actions = VBoxContainer.new()
 	bay.add_child(bay_actions)
+	basement_panel = BasementPanel.new()
+	bay.add_child(basement_panel)
+	basement_panel.setup(ui)
+	basement_panel.traveler_chosen.connect(follow_traveler)
+	basement_panel.passage_requested.connect(func(): construction.commit_stroke("Access passage",selected_basement,selected_basement))
 	bay_actions.add_theme_constant_override("separation",10)
 	bay = bay_actions
 	work_order_panel = VBoxContainer.new()
@@ -235,6 +261,11 @@ func _ready():
 		var b: Button = ui.button(grid,"%s  $%s" % [kind,House.ROOMS[kind][0]],build_room.bind(kind))
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		room_buttons[kind] = b
+	hall_program = HallProgramPanel.new()
+	bay.add_child(hall_program)
+	hall_program.setup(ui)
+	hall_program.booking_requested.connect(book_hall_program)
+	hall_program.minimum_size_changed.connect(request_dock_size)
 	var rent_row = ui.row(bay)
 	rent_caption = ui.label(rent_row,"Rent",17)
 	ui.spacer(rent_row)
@@ -250,6 +281,13 @@ func _ready():
 	tenant_query = TenantQueryPanel.new()
 	bay.add_child(tenant_query)
 	tenant_query.traveler_chosen.connect(follow_traveler)
+	city_review = CityReviewPanel.new()
+	bay.add_child(city_review)
+	city_review.setup(ui)
+	city_review.booking_requested.connect(book_city_review)
+	city_review.cancellation_requested.connect(cancel_city_review)
+	city_review.traveler_requested.connect(follow_traveler)
+	city_review.minimum_size_changed.connect(request_dock_size)
 	buyback_dialog = ConfirmationDialog.new()
 	buyback_dialog.title = "Buy back this home?"
 	buyback_dialog.ok_button_text = "Buy back home"
@@ -334,13 +372,18 @@ func _ready():
 	work_order_row.add_child(work_order_picker)
 	work_order_button = ui.button(work_order_row,"Show bay",show_work_order)
 	work_order_button.tooltip_text = "Focus this work order in the tower and inspect its progress"
-	ui.button(tower,"New tower…",choose_site)
+	ui.button(tower,"New tower…",choose_site).name = "NewTower"
 	site_picker = SitePicker.new()
 	add_child(site_picker)
 	site_picker.chosen.connect(new_site)
 	grade = ui.label(tower,"",16,UI.MUTED)
 	grade.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	grade.custom_minimum_size.y = 46
+	city_desk = CityReviewPanel.new()
+	tower.add_child(city_desk)
+	city_desk.setup(ui,true)
+	city_desk.room_requested.connect(show_review_room)
+	city_desk.traveler_requested.connect(follow_traveler)
 	statement_title = ui.label(accounts,"",17,UI.MINT)
 	var statement = ui.row(accounts)
 	statement_names = ui.label(statement,"",16)
@@ -498,6 +541,10 @@ func request_dock_size():
 	get_tree().process_frame.connect(size_inspector,CONNECT_ONE_SHOT)
 
 func on_inspector_tab(index: int):
+	if index != 0 and selected_basement.y < 0:
+		selected_basement = Vector2i.ZERO
+		board.highlight(selected)
+		sync_floor_picker()
 	if index != 0: dock.offset_bottom = get_viewport().get_visible_rect().size.y-82
 	refresh()
 
@@ -545,6 +592,14 @@ func open_rush_scenario():
 	construction.close_palette()
 	site_picker.present_scenario(house.site_id,"rush_hour")
 
+func open_exchange_scenario():
+	construction.close_palette()
+	site_picker.present_scenario(house.site_id,"transit_exchange")
+
+func open_fourth_scenario():
+	construction.close_palette()
+	site_picker.present_scenario(house.site_id,"fourth_night")
+
 func new_site(site_id: String):
 	var next := House.new(site_id)
 	var mode: String = site_picker.mode_id()
@@ -565,6 +620,20 @@ func new_site(site_id: String):
 		focus_camera()
 	elif mode == "rush_hour":
 		pick(house.layout.anchor(RushHour.OFFICE_FLOOR,RushHour.OFFICE_COLUMN))
+	elif mode == "inspection_day":
+		pick(house.layout.anchor(InspectionDay.OFFICE_FLOOR,InspectionDay.OFFICE_COLUMN))
+		focus_camera()
+		city_review.book_button.grab_focus.call_deferred()
+		inspector_tabs.get_current_tab_control().call_deferred("ensure_control_visible",city_review.book_button)
+	elif mode == "fourth_night":
+		pick(House.FourthNight.HALL)
+		focus_camera()
+	elif mode == "transit_exchange":
+		inspect_basement(TransitExchange.FOCUS_FLOOR,TransitExchange.FOCUS_COLUMN)
+		# Frame the shared street connection and both arrivals on the opening view.
+		var depth := -TransitExchange.FOCUS_FLOOR
+		board.goal_focus = Vector2((house.substructure.left[depth]+house.substructure.right[depth])*.5*Plan.TILE,.55*board.H)
+		board.goal_span = 31.0
 	if not house.layout.street_ready(house): construction.choose("Lobby")
 	refresh()
 
@@ -573,6 +642,7 @@ func replace_house(next, reframe: bool):
 	var previous_floor := Plan.floor_of(selected)
 	var previous_col: int = house.layout.column_of(selected)
 	house = next
+	selected_basement = Vector2i.ZERO
 	if reframe:
 		overview.close_map()
 		set_inspector_visible(house.layout.street_ready(house))
@@ -604,11 +674,36 @@ func replace_house(next, reframe: bool):
 func pick(unit: int, show_inspector := true):
 	if unit < 0 or unit >= house.rooms.size(): return
 	stop_following()
+	selected_basement = Vector2i.ZERO
 	if show_inspector: set_inspector_visible(true)
 	selected = unit
 	board.highlight(unit)
 	sync_floor_picker()
 	refresh()
+
+func inspect_basement(floor_index: int, column: int):
+	select_basement(floor_index,column,true)
+
+func select_basement(floor_index: int, column: int, show_inspector: bool):
+	if floor_index >= 0 or floor_index < -house.substructure.DEPTHS or column < Plan.WEST or column >= Plan.EAST: return
+	if not house.layout.street_ready(house): return
+	stop_following()
+	board.watched_person = -1
+	if show_inspector:
+		construction.close_palette()
+		inspector_tabs.current_tab = 0
+		set_inspector_visible(true)
+	selected_basement = Vector2i(column,floor_index)
+	board.highlight_basement(floor_index,column)
+	sync_floor_picker()
+	refresh()
+
+func frame_basement_tools():
+	stop_following()
+	var depth: int = -selected_basement.y if selected_basement.y < 0 else 1
+	var column: int = selected_basement.x if selected_basement.y < 0 else house.layout.lobby_column + int(house.layout.width(0)/2)
+	board.goal_focus = Vector2(Plan.world_x(column),(-depth-.1)*board.H)
+	board.goal_span = maxf(24.0,minf(35.0,board.span))
 
 func inspect_next_traveler():
 	var person: int = Journey.next_person(house,board.watched_person)
@@ -692,6 +787,30 @@ func inspect_condo_traveler():
 				inspect_traveler(person)
 				return
 
+func book_city_review(unit: int):
+	if selected_basement.y>=0 and selected==unit and house.civic.book(house,unit):
+		note = "City inspection booked for %s." % Journey.unit_name(house,unit)
+		sound.feedback(&"confirm")
+	refresh()
+
+func cancel_city_review():
+	if selected_basement.y>=0 and house.civic.cancel(house):
+		note = "City inspection canceled."
+		sound.feedback(&"confirm")
+	refresh()
+
+func show_review_room(unit: int):
+	if unit<=0 or unit>=house.rooms.size() or house.rooms[unit]=="Empty": return
+	inspector_tabs.current_tab = 0
+	pick(unit)
+	focus_camera()
+	inspector_tabs.get_current_tab_control().call_deferred("ensure_control_visible",city_review.heading)
+
+func book_hall_program(program: int):
+	if selected_basement.y >= 0 and house.venues.book_program(house,selected,program):
+		board.interior_art.refresh_stages(selected)
+	refresh()
+
 func refresh():
 	var kind: String = house.rooms[selected]
 	var level := Plan.floor_of(selected)
@@ -708,6 +827,7 @@ func refresh():
 	calendar.tooltip_text = "Day %d · %s" % [date_number,house.activity()]
 	unit_name.text = "%s   ·   %s" % [kind,house.layout.address(selected)] if has_lobby else "Vacant lot"
 	var info: String = house.findings[selected]
+	var program: Dictionary = hall_program.refresh(house,selected if selected_basement.y >= 0 else -1)
 	if kind in ["Office","Apartment","Hotel"]:
 		var daily_rate := roundi(House.ROOMS[kind][2] * House.RATE[house.rent[selected]])
 		info = "%d / %d occupied   ·   %d%% satisfied\n$%d per tenant per day\n%s" % [house.occupancy[selected],House.ROOMS[kind][1],house.satisfaction[selected],daily_rate,info]
@@ -716,12 +836,16 @@ func refresh():
 	elif not has_lobby: info = "Drag along the street grid to place your lobby. Its width and position are yours to choose."
 	elif kind == "Empty": info = "Open floor. Use Build to choose the exact footprint, or fit a tenant here."
 	elif kind == "Lobby": info = "Street entrance and transit interchange."
-	elif kind in ["Shop","Music Hall"]: info = house.venue_status(selected)
+	elif kind == "Music Hall" and not program.is_empty():
+		info = "%d seats · %s admission\nDoors %02d:%02d · closes %02d:%02d" % [program.capacity,money(program.ticket_price),House.Venues.DOORS/60,House.Venues.DOORS%60,House.Venues.ENCORE_END/60,House.Venues.ENCORE_END%60]
+	elif kind == "Shop": info = house.venue_status(selected)
 	var utilities = house.utilities
 	var power: String = utilities.unit_status(house,selected)
 	if not power.is_empty(): info += "\n"+power
 	unit_data.text = info
 	tenant_query.refresh(house,selected)
+	city_review.refresh(house,selected if selected_basement.y>=0 else -1)
+	if inspector_tabs.current_tab==2: city_desk.refresh(house,-1)
 	fit_out_options.visible = kind == "Empty"
 	update_maintenance(planning)
 	for key: String in room_buttons:
@@ -733,6 +857,7 @@ func refresh():
 	var condo := kind == "Condo"
 	var owned: bool = condo and house.condos.owned(selected)
 	rent_caption.text = "Asking price" if condo else "Rent"
+	rent_caption.get_parent().visible = kind != "Music Hall"
 	for band in House.PRICES.size():
 		var item: String = House.PRICES[band]
 		if condo: item += "  "+money(house.condos.ASKING[band])
@@ -802,6 +927,24 @@ func refresh():
 		status_line.text = "   %s    ·    %d waiting    ·    %d riding    ·    %d trips complete" % [state_text,house.sim.counts[house.sim.QUEUED],house.sim.counts[house.sim.RIDING],house.sim.counts[house.sim.DONE]]
 	else:
 		status_line.text = "   "+(house.summary if note.is_empty() else note)
+	var underground := selected_basement.y < 0
+	bay_actions.visible = not underground
+	basement_panel.visible = underground
+	if underground:
+		var depth := -selected_basement.y
+		var column := selected_basement.x
+		var facility: Dictionary = house.substructure.facility_at(depth,column)
+		var title := "Excavated floor" if house.substructure.covers(depth,column,column+1) else "Unexcavated ground"
+		if not facility.is_empty(): title = facility.kind
+		unit_name.text = "%s · B%d" % [title,depth]
+		var left: int = facility.get("column",column)
+		var width: int = facility.get("width",1)
+		unit_data.text = "Lot %d" % (left-Plan.WEST+1) if width == 1 else "Lots %d–%d · %d tiles" % [left-Plan.WEST+1,left-Plan.WEST+width,width]
+		basement_panel.refresh(house,selected_basement)
+	elif inspector_tabs.current_tab == 1 and house.concourse.by_person.has(board.watched_person):
+		var trip: Dictionary = house.concourse.person(house,board.watched_person)
+		unit_name.text = "%s %03d" % [house.person_role(board.watched_person),board.watched_person+1]
+		unit_data.text = "B%d · %s\nDestination  %s" % [-int(trip.facility_floor),trip.kind,Journey.unit_name(house,trip.destination)]
 	if is_instance_valid(construction):
 		construction.refresh()
 		update_plan_details(construction.panel.visible,construction.preview)
@@ -985,6 +1128,14 @@ func update_plan_details(active: bool, q: Dictionary):
 	if not q.ok:
 		estimate.add_theme_color_override("font_color",construction.BAD)
 		pieces.append(q.reason)
+	if q.tool in construction.GROUPS["Underground"]:
+		if q.get("excavation_tiles",0) > 0:
+			pieces.append("Dig %d × %s" % [q.excavation_tiles,money(house.substructure.excavation_price(-q.floor))])
+		if q.get("opening_cost",0) > 0: pieces.append("Open level "+money(q.opening_cost))
+		if q.get("facility_cost",0) > 0: pieces.append("Facilities "+money(q.facility_cost))
+		if q.get("action","") in ["open","close"]: pieces.append("Reopen passage" if q.action == "open" else "Close passage")
+		var daily: int = q.get("daily_change",0)
+		if daily != 0: pieces.append("Upkeep %s%s/day" % ["+" if daily>0 else "",money(daily)])
 	if q.tool == "Lobby" and q.get("lobby_cost",0) > 0:
 		pieces.append("Entrance "+money(q.lobby_cost))
 		pieces.append("Floor %d × %s" % [q.get("deck_tiles",0),money(Plan.FLOOR_COST)])
@@ -1013,6 +1164,9 @@ func update_accounts():
 		var hotel: int = receipt.get("hotel_income",0)
 		var shops: int = receipt.get("retail_sales",0)
 		var halls: int = receipt.get("ticket_sales",0)
+		var parking: int = receipt.get("parking_fees",0)
+		var rail: int = receipt.get("rail_receipts",0)
+		var concourse_upkeep: int = receipt.get("concourse_upkeep",0)
 		var wages: int = receipt.get("housekeeping",0)
 		var repair_wages: int = receipt.get("repair_wages",0)
 		var power: int = receipt.get("utility_upkeep",0)
@@ -1026,7 +1180,13 @@ func update_accounts():
 			names.append("Tenant rents")
 			amounts.append(money(receipt.rents-hotel))
 		names.append_array(["Hotel stays","Café sales","Shop sales","Concert tickets"])
-		amounts.append_array([money(hotel),money(receipt.sales-shops-halls),money(shops),money(halls)])
+		amounts.append_array([money(hotel),money(receipt.sales-shops-halls-parking-rail),money(shops),money(halls)])
+		if concourse_upkeep > 0 or parking > 0 or rail > 0:
+			names.append_array(["Parking fees","Rail receipts","Underground upkeep"])
+			amounts.append_array([money(parking),money(rail),money(-concourse_upkeep)])
+		if receipt.has("civic_grant"):
+			names.append("City inspection grant")
+			amounts.append(money(int(receipt.civic_grant)))
 		var condo_upkeep: int = receipt.get("condo_upkeep",0)
 		if receipt.has("condo_closings"):
 			names.append_array(["Condo closings","Owner dues","Condo upkeep"])
@@ -1035,12 +1195,18 @@ func update_accounts():
 			names.append("Repair crew wages")
 			amounts.append(money(-repair_wages))
 		names.append_array(["Building & transport","Housekeeping","Electrical service","Interest","Net income"])
-		for amount: int in [-(receipt.upkeep-wages-power-interest-condo_upkeep-repair_wages),-wages,-power,-interest,receipt.net]:
+		for amount: int in [-(receipt.upkeep-wages-power-interest-condo_upkeep-repair_wages-concourse_upkeep),-wages,-power,-interest,receipt.net]:
 			amounts.append(money(amount))
 		statement_names.text = "\n".join(names)
 		statement_values.text = "\n".join(amounts)
 		var lost: int = receipt.get("utility_lost_sales",0)
 		var notes := PackedStringArray()
+		if receipt.has("civic_grant"):
+			var visit: Dictionary = house.civic.status(house)
+			if visit.last_day==receipt.day and not str(visit.last_reason).is_empty():
+				notes.append("City inspection · "+str(visit.last_reason))
+		if receipt.get("concourse_arrivals",0) > 0 or concourse_upkeep > 0:
+			notes.append("Underground entries %d · upstairs visits %d · round trips %d · missed %d." % [receipt.get("concourse_arrivals",0),receipt.get("concourse_visits",0),receipt.get("concourse_returns",0),receipt.get("concourse_missed",0)])
 		if lost: notes.append("Peak power cuts reduced income by %s." % money(lost))
 		if receipt.has("repair_lost_income"):
 			notes.append("Mechanical faults reduced tenant income by %s. Work orders closed  %d   ·   Open at dawn  %d." % [
@@ -1227,21 +1393,42 @@ func fit_camera():
 	board.fit_tower()
 
 func focus_camera():
-	board.focus_bay()
+	if selected_basement.y < 0:
+		stop_following()
+		board.goal_span = 13.0
+		board.goal_focus = Vector2(Plan.world_x(selected_basement.x),(selected_basement.y+.5)*board.H)
+	else: board.focus_bay()
+
+func current_level() -> int:
+	return selected_basement.y if selected_basement.y < 0 else Plan.floor_of(selected)
 
 func sync_floor_picker():
 	floor_picker.max_value = house.floors_built
-	floor_picker.set_value_no_signal(Plan.floor_of(selected)+1)
+	var level := current_level()
+	floor_picker.set_value_no_signal(level if level < 0 else level+1)
 
 func focus_floor():
-	select_floor(int(floor_picker.value)-1)
+	var address := floor_picker.value
+	if address == 0:
+		note = "Enter a floor from B%d to F%d." % [house.substructure.DEPTHS,house.floors_built]
+		status_until = Time.get_ticks_msec()+3000
+		sync_floor_picker()
+		refresh()
+	else: select_floor(address if address < 0 else address-1)
 	floor_picker.get_line_edit().release_focus()
 
 func select_floor(floor_index: int):
 	if not house.layout.street_ready(house): return
-	var f := clampi(floor_index,0,house.floors_built-1)
-	var col := clampi(house.layout.column_of(selected),house.layout.left[f],house.layout.right[f]-1)
-	pick(house.layout.select_at(house,f,col))
+	var f := clampi(floor_index,-house.substructure.DEPTHS,house.floors_built-1)
+	if f < 0:
+		var col: int = selected_basement.x if selected_basement.y < 0 else house.layout.column_of(selected)
+		if house.substructure.left[-f] < house.substructure.right[-f]:
+			col = clampi(col,house.substructure.left[-f],house.substructure.right[-f]-1)
+		inspect_basement(f,col)
+	else:
+		var from: int = selected_basement.x if selected_basement.y < 0 else house.layout.column_of(selected)
+		var col := clampi(from,house.layout.left[f],house.layout.right[f]-1)
+		pick(house.layout.select_at(house,f,col))
 	focus_camera()
 
 func button_zoom(factor: float):
@@ -1256,7 +1443,7 @@ func slot_file() -> String:
 	return save_directory.path_join("tower-%s.json" % ("a" if slot.selected == 0 else "b"))
 
 func saved_view() -> Dictionary:
-	return {"unit":selected,"bank":selected_bank_column,"person":board.watched_person,"tab":inspector_tabs.current_tab,
+	return {"unit":selected,"basement_floor":selected_basement.y,"basement_column":selected_basement.x,"bank":selected_bank_column,"person":board.watched_person,"tab":inspector_tabs.current_tab,
 		"inspector":dock.visible,"map_mode":overview.get_mode(),"map_open":overview.is_open(),"follow":followed_person,
 		"x":board.focus.x,"y":board.focus.y,"span":board.span,"speed":speed,"motion":motion_time,"subtick":debt}
 
@@ -1270,6 +1457,10 @@ func resume_view(view: Dictionary):
 		var f := Plan.floor_of(unit)
 		var col: int = house.layout.column_of(unit)
 		if house.layout.covers(f,col,col+1): pick(house.layout.select_at(house,f,col))
+	var b := int(view_number(view,"basement_floor",0))
+	var c := int(view_number(view,"basement_column",0))
+	if b < 0 and b >= -house.substructure.DEPTHS and c >= Plan.WEST and c < Plan.EAST:
+		select_basement(b,c,false)
 	var bank := int(view_number(view,"bank",Plan.DEFAULT_COLUMN))
 	if house.transport.extra_at(bank)>=0 or (bank==LiftDiagram.EXPRESS and house.transport.built()): selected_bank_column = bank
 	var person := int(view_number(view,"person",-1))
@@ -1279,8 +1470,9 @@ func resume_view(view: Dictionary):
 	inspector_tabs.current_tab = clampi(int(view_number(view,"tab",0)),0,inspector_tabs.get_tab_count()-1)
 	if inspector_tabs.current_tab == 1 and board.watched_person >= 0:
 		inspector_tabs.get_tab_control(1).call_deferred("ensure_control_visible",traveler_details)
+	var lowest: float = -(house.substructure.DEPTHS+0.25)*board.H if view.has("basement_floor") or house.substructure.deepest() > 0 else -2.0
 	board.focus = Vector2(clampf(view_number(view,"x",board.focus.x),Plan.WEST*Plan.TILE,Plan.EAST*Plan.TILE),
-		clampf(view_number(view,"y",board.focus.y),-2,house.floors_built*board.H+6))
+		clampf(view_number(view,"y",board.focus.y),lowest,house.floors_built*board.H+6))
 	board.span = clampf(view_number(view,"span",board.span),7.5,maxf((Plan.EAST-Plan.WEST)*Plan.TILE,house.floors_built*board.H*1.42+12))
 	board.goal_focus = board.focus
 	board.goal_span = board.span
@@ -1355,8 +1547,12 @@ func _process(delta: float):
 			advanced = true
 		if house.phase < 0: debt = 0
 		if advanced: refresh()
-	if house.day != operating_day and house.receipt.get("condo_closings",0)>0:
-		sound.feedback(&"keys")
+	if house.day != operating_day:
+		# Dawn's receipt replaces messages about saving or resuming yesterday.
+		note = ""
+		status_until = 0
+		status_line.text = "   "+house.summary
+		if house.receipt.get("condo_closings",0)>0: sound.feedback(&"keys")
 	draw_scene()
 	update_follow_camera()
 	sound.follow(house,board,delta,paused,skipping)
@@ -1389,8 +1585,11 @@ func _input(event: InputEvent):
 		if drag_button == MOUSE_BUTTON_RIGHT and not dragged and construction.panel.visible: construction.close_palette()
 		if drag_button == MOUSE_BUTTON_LEFT and not dragged and not skip_click:
 			var person: int = board.person_at(event.position)
+			var cell: Vector2i = board.grid_cell(event.position)
 			if person >= 0:
 				inspect_traveler(person)
+			elif cell.y < 0:
+				inspect_basement(cell.y,cell.x)
 			elif not inspect_bank_at(event.position):
 				var unit: int = board.pick_unit(event.position)
 				if unit >= 0:
@@ -1427,6 +1626,13 @@ func _unhandled_input(event: InputEvent):
 				dragged = false
 				skip_click = false
 				if event.double_click and event.button_index == MOUSE_BUTTON_LEFT:
+					var cell: Vector2i = board.grid_cell(event.position)
+					if cell.y < 0 and cell.y >= -house.substructure.DEPTHS and cell.x >= Plan.WEST and cell.x < Plan.EAST and house.layout.street_ready(house):
+						inspect_basement(cell.y,cell.x)
+						focus_camera()
+						skip_click = true
+						get_viewport().set_input_as_handled()
+						return
 					var unit: int = board.pick_unit(event.position)
 					if unit >= 0:
 						inspector_tabs.current_tab = 0
@@ -1455,8 +1661,8 @@ func _unhandled_input(event: InputEvent):
 			KEY_HOME: fit_camera()
 			KEY_F: focus_camera()
 			KEY_I: inspect_next_traveler()
-			KEY_PAGEUP: select_floor(Plan.floor_of(selected)+(10 if event.ctrl_pressed else 1))
-			KEY_PAGEDOWN: select_floor(Plan.floor_of(selected)-(10 if event.ctrl_pressed else 1))
+			KEY_PAGEUP: select_floor(current_level()+(10 if event.ctrl_pressed else 1))
+			KEY_PAGEDOWN: select_floor(current_level()-(10 if event.ctrl_pressed else 1))
 			KEY_G:
 				if not event.ctrl_pressed: return
 				floor_picker.get_line_edit().grab_focus()

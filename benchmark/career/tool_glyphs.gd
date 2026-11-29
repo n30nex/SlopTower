@@ -47,6 +47,12 @@ static func make(subject: String) -> Texture2D:
 			rect(im,9,8,10,10,SHADE)
 			rect(im,13,8,2,10,GOLD)
 			rect(im,10,22,8,2,GOLD)
+		"Underground":
+			rect(im,2,5,24,3,PAPER)
+			rect(im,4,9,3,12,GLASS)
+			rect(im,6,19,17,3,GLASS)
+			rect(im,20,14,3,6,GOLD)
+			for x in [11,16]: rect(im,x,12,3,2,SHADE)
 		"Remove":
 			line(im,Vector2i(5,19),Vector2i(16,8),PAPER,4)
 			line(im,Vector2i(14,4),Vector2i(23,13),ROSE,4)

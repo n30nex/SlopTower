@@ -6,6 +6,11 @@ const Desk = preload("res://career/tower_desk.gd")
 const GOOD := Color("#8ff4cd")
 const BAD := Color("#ff9c86")
 const HINTS := {
+	"Excavate":"Drag across B1 to excavate beneath street frontage. Deeper floors need excavation above.",
+	"Access passage":"Connect the floor above. At B1, place the passage under the lobby. Click an existing passage to open or close it.",
+	"Parking garage":"Place a four-tile garage on excavated floor. Drivers need a passage to the lobby.",
+	"Transit platform":"Place a five-tile platform on excavated floor. Rail passengers need a passage to the lobby.",
+	"Clear basement":"Click to remove an underground facility during planning.",
 	"Lobby":"Click the street for a four-tile entrance. Drag to set a different frontage.",
 	"Floor":"Drag across a storey to lay floor. Extend an edge or build on the tiles below.",
 	"Shaft":"Drag vertically to build a street lift. Click an upper landing to open or close its stop.",
@@ -20,9 +25,11 @@ const GROUPS := {
 	"Structure":["Lobby","Floor"],
 	"Tenants":["Office","Apartment","Condo","Café","Hotel","Shop","Music Hall"],
 	"Transport":["Shaft","Lift bank","Express","Stairs","Escalators"],
+	"Underground":["Excavate","Access passage","Parking garage","Transit platform","Clear basement"],
 	"Remove":["Remove","Remove link"]
 }
 const GROUP_HINTS := {
+	"Underground":"Excavate basements, connect access and install arrivals",
 	"Structure":"Place an entrance or lay floor tiles  [B]",
 	"Tenants":"Place homes, offices and amenities",
 	"Transport":"Build lift shafts, stairs and escalators",
@@ -46,6 +53,7 @@ var dragging := false
 var start := Vector2i.ZERO
 var pointer := Vector2.ZERO
 var preview := {}
+var undo_kind := ""
 var undo_state := {}
 var after_state := {}
 
@@ -81,7 +89,8 @@ func setup(station, root: Control, toolbar: HBoxContainer):
 		body.add_child(grid)
 		for kind: String in GROUPS[group_name]:
 			var title := kind
-			if kind == "Shaft": title = "Street lift"
+			if kind == "Clear basement": title = "Clear facility"
+			elif kind == "Shaft": title = "Street lift"
 			elif kind == "Remove": title = "Room / floor"
 			elif kind == "Remove link": title = "Transport link"
 			var button: Button = ui.button(grid,title,choose.bind(kind))
@@ -121,6 +130,7 @@ func reset():
 func open_group(group_name: String):
 	if host.house.phase >= 0: return
 	host.set_inspector_visible(false)
+	if group_name == "Underground" and group != group_name and host.house.layout.street_ready(host.house): host.frame_basement_tools()
 	var ready: bool = host.house.layout.street_ready(host.house)
 	if not ready and group_name != "Structure":
 		group = group_name
@@ -207,30 +217,36 @@ func begin(point: Vector2):
 
 func finish(point: Vector2):
 	dragging = false
-	if over_controls(point):
-		hover(point)
-		return
+	if not over_controls(point): commit_stroke(tool,start,host.board.grid_cell(point))
+	hover(point)
+
+func commit_stroke(kind: String, origin: Vector2i, destination: Vector2i):
 	var h = host.house
-	var cell: Vector2i = host.board.grid_cell(point)
-	var result: Dictionary = h.layout.quote(h,tool,start,cell)
+	var result: Dictionary = h.layout.quote(h,kind,origin,destination)
 	if not result.ok:
 		host.note = result.reason
 		host.sound.feedback(&"reject")
 		host.refresh()
-		hover(point)
 		return
 	var before := Saves.snapshot(h)
-	result = h.layout.apply(h,tool,start,cell)
+	result = h.layout.apply(h,kind,origin,destination)
 	if result.ok:
 		undo_state = before
 		after_state = Saves.snapshot(h)
-		var placed := tool
-		var cue := &"remove" if placed in ["Remove","Remove link"] else &"build"
-		host.sound.feedback(cue,Vector2(Plan.world_x(start.x),(result.floor+0.5)*host.board.H))
-		if placed == "Lift bank": host.selected_bank_column = start.x
+		undo_kind = kind
+		var placed := kind
+		var cue := &"remove" if placed in ["Remove","Remove link","Clear basement"] else &"build"
+		host.sound.feedback(cue,Vector2(Plan.world_x(origin.x),(result.floor+0.5)*host.board.H))
+		if placed == "Lift bank": host.selected_bank_column = origin.x
 		host.board.rebuild()
+		if result.floor < 0:
+			var verb: String = {"excavate":"Excavated","open":"Opened","close":"Closed","remove":"Removed","build":"Built"}.get(result.get("action","build"),"Built")
+			host.note = "%s · %s" % [verb,caption(result)]
+			if not h.creative and result.cost > 0: host.note += "  "+host.money(result.cost)
+			host.select_basement(result.floor,origin.x,false)
+			return
 		var f := clampi(result.floor,0,h.floors_built-1)
-		var col := clampi(start.x,h.layout.left[f],h.layout.right[f]-1)
+		var col := clampi(origin.x,h.layout.left[f],h.layout.right[f]-1)
 		var selected: int = h.layout.select_at(h,f,col)
 		if result.has("stop_action"):
 			host.note = "Street lift stop %s on F%d." % ["opened" if result.stop_action == "open" else "closed",result.floor+1]
@@ -240,7 +256,6 @@ func finish(point: Vector2):
 		if placed == "Lobby": choose("Floor")
 		if selected >= 0: host.pick(selected,false)
 		else: host.refresh()
-	hover(point)
 
 func undo():
 	if undo_state.is_empty() or host.house.phase >= 0: return
@@ -248,18 +263,22 @@ func undo():
 		host.note = "Another tower change followed that construction stroke."
 		host.sound.feedback(&"reject")
 	else:
+		var underground := undo_kind in GROUPS["Underground"]
 		var previous = Saves.restore(undo_state)
 		if previous == null: return
 		host.replace_house(previous,false)
 		host.note = "Construction undone."
 		host.sound.feedback(&"confirm")
-		choose("Floor" if previous.layout.street_ready(previous) else "Lobby")
+		choose("Excavate" if underground else ("Floor" if previous.layout.street_ready(previous) else "Lobby"))
 	undo_state.clear()
 	after_state.clear()
 	host.refresh()
 	hover(pointer)
 
 func caption(q: Dictionary) -> String:
+	if q.tool in GROUPS["Underground"]:
+		var width: int = q.right-q.left
+		return "%s · B%d · %d %s" % [q.tool,absi(q.floor),width,"tile" if width == 1 else "tiles"] if q.floor < 0 else str(q.tool)
 	if q.tool in ["Lobby","Floor"]:
 		var tiles: int = q.right-q.left
 		return "%s · %d %s" % [q.tool,tiles,"tile" if tiles==1 else "tiles"]
@@ -282,8 +301,8 @@ func projected(col: int, f: int) -> Vector2:
 func _draw():
 	if tool.is_empty() or not is_instance_valid(host.board): return
 	var board = host.board
-	var low := maxi(0,board.visible_low-1)
-	var top := mini(host.house.floor_limit(),mini(host.house.floors_built+1,board.visible_high+4))
+	var low := -int(host.house.substructure.DEPTHS) if group == "Underground" else maxi(0,board.visible_low-1)
+	var top := 1 if group == "Underground" else mini(host.house.floor_limit(),mini(host.house.floors_built+1,board.visible_high+4))
 	var west := Plan.WEST
 	var east := Plan.EAST
 	var fine: bool = board.span < 115
@@ -297,7 +316,7 @@ func _draw():
 		if f < top and (fine or f%20==0):
 			var x := clampf(panel.get_global_rect().end.x+12,first.x,last.x)
 			var y := lerpf(first.y,last.y,inverse_lerp(first.x,last.x,x))
-			var label := "STREET" if f==0 else "F%d" % (f+1)
+			var label := "STREET" if f==0 else ("B%d" % -f if f<0 else "F%d" % (f+1))
 			var label_size := font.get_string_size(label,HORIZONTAL_ALIGNMENT_LEFT,-1,14)
 			draw_rect(Rect2(Vector2(x,y-label_size.y-3),label_size+Vector2(10,3)),Color("#192c32db"))
 			draw_string(font,Vector2(x+5,y-4),label,HORIZONTAL_ALIGNMENT_LEFT,-1,14,GOOD if f==0 else Color("#c2d7d2"))

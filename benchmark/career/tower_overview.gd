@@ -152,7 +152,10 @@ func update_legend():
 func update_range():
 	var first := canvas.first+1
 	range_label.text = "Floor %d" % first if canvas.count == 1 else "Floors %d–%d" % [first,canvas.first+canvas.count]
-	detail.disabled = data.floors <= canvas.LENS and canvas.window == 0
+	if canvas.first < 0:
+		var last := canvas.first+canvas.count-1
+		range_label.text = "B%d – %s" % [-canvas.first,("B%d"%-last if last<0 else "F%d"%(last+1))]
+	detail.disabled = data.floors-data.bottom <= canvas.LENS and canvas.window == 0
 	detail.text = "Whole tower" if canvas.window != 0 else "Floor lens"
 
 func update_readout():
@@ -163,6 +166,9 @@ func update_readout():
 	if Rect2(canvas.plot.position,canvas.plot.size).has_point(canvas.hover):
 		var cell := canvas.location(canvas.hover)
 		var f := floori(cell.y)
+		if f >= data.bottom and f < 0:
+			readout.text = data.description(cell.x,f,-1)
+			return
 		if f >= 0 and f < data.floors:
 			var unit: int = data.house.layout.select_at(data.house,f,floori(cell.x))
 			readout.text = data.description(cell.x,f,unit)
@@ -190,6 +196,13 @@ func update_readout():
 
 func choose_location(cell: Vector2):
 	var f := floori(cell.y)
+	if f >= data.bottom and f < 0:
+		var col := floori(cell.x)
+		if data.house.substructure.covers(-f,col,col+1):
+			host.construction.close_palette()
+			host.inspect_basement(f,col)
+			host.focus_camera()
+		return
 	if f < 0 or f >= data.floors: return
 	var unit: int = data.house.layout.select_at(data.house,f,floori(cell.x))
 	if unit < 0: return
@@ -202,9 +215,9 @@ func choose_location(cell: Vector2):
 func refresh(force := false):
 	var layout_changed := data.sync_layout(host)
 	if layout_changed:
-		canvas.first = clampi(canvas.first,0,data.floors-1)
-		if data.floors <= canvas.LENS: canvas.window = 0
-	if force or layout_changed or data.mode in [data.CONDITION,data.PRICES,data.HOTELS]:
+		canvas.first = clampi(canvas.first,data.bottom,data.floors-1)
+		if data.floors-data.bottom <= canvas.LENS: canvas.window = 0
+	if force or layout_changed or data.mode in [data.CONDITION,data.PRICES,data.HOTELS,data.CONCOURSE]:
 		data.sample_rooms()
 	if data.mode == data.WAITS: data.sample_queues()
 	if visible:

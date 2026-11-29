@@ -4,21 +4,24 @@ extends RefCounted
 const Plan = preload("res://career/floor_plan.gd")
 const WIDTH := Plan.EAST - Plan.WEST
 const STRAINED := 16
-enum { STRUCTURE, CONDITION, PRICES, HOTELS, WAITS }
+enum { STRUCTURE, CONDITION, PRICES, HOTELS, WAITS, CONCOURSE }
 enum { DECK, HOME, WORK, PUBLIC_SPACE, GOOD, CAUTION, BAD, FIXED, STANDARD }
 const INKS := [Color("#384c53"),Color("#afa8d5"),Color("#75b6b0"),Color("#d7bb83"),
 	Color("#76dab6"),Color("#efbd72"),Color("#e88d83"),Color("#99a9b6"),Color("#8cb6dd")]
-const MODES := ["Structure","Tenant condition","Prices","Hotel readiness","Lift waits"]
+const MODES := ["Structure","Tenant condition","Prices","Hotel readiness","Lift waits","Concourse access"]
 const LEGENDS := [
 	[["Homes",HOME],["Work",WORK],["Public",PUBLIC_SPACE]],
 	[["72–100",GOOD],["48–71",CAUTION],["0–47",BAD],["No report",FIXED]],
 	[["Value",GOOD],["Standard",STANDARD],["Premium",CAUTION],["Fixed",FIXED]],
 	[["Ready",GOOD],["Dirty stock",CAUTION],["No vacancy",FIXED],["Blocked",BAD]],
-	[["<15s",GOOD],["15–44s",CAUTION],["45s+",BAD],["No data",FIXED]]]
+	[["<15s",GOOD],["15–44s",CAUTION],["45s+",BAD],["No data",FIXED]],
+	[["Connected",GOOD],["Full",CAUTION],["No route",BAD],["Closed",FIXED]]]
 var mode := STRUCTURE
 var house
 var architecture_id := 0
 var floors := 1
+var bottom := 0
+var service_colors := {}
 var west := -4
 var east := 4
 var sections: Array[Array] = []
@@ -45,10 +48,12 @@ func sync_layout(station) -> bool:
 	architecture_id = identity
 	house = station.house
 	floors = house.floors_built
+	bottom = -house.substructure.deepest()
+	service_colors.clear()
 	west = Plan.EAST
 	east = Plan.WEST
 	sections.clear()
-	pixels.resize(WIDTH*floors*4)
+	pixels.resize(WIDTH*(floors-bottom)*4)
 	pixels.fill(0)
 	colors.resize(Plan.SLOTS)
 	colors.fill(255)
@@ -61,6 +66,12 @@ func sync_layout(station) -> bool:
 			west = mini(west,house.layout.left[f])
 			east = maxi(east,house.layout.right[f])
 		for section: Vector3i in row: paint_section(f,section,DECK)
+	for d in range(1,-bottom+1):
+		var left: int = house.substructure.left[d]
+		var right: int = house.substructure.right[d]
+		west = mini(west,left)
+		east = maxi(east,right)
+		paint_section(-d,Vector3i(left,right-left,-1),DECK)
 	if west >= east:
 		west = -4
 		east = 4
@@ -150,6 +161,19 @@ func paint_section(f: int, section: Vector3i, color: int, stressed := false):
 
 func sample_rooms():
 	var changed := atlas == null
+	for facility: Dictionary in house.substructure.facilities:
+		var tone := DECK
+		if mode == STRUCTURE: tone = PUBLIC_SPACE
+		elif mode == CONCOURSE:
+			var stats: Dictionary = house.concourse.facility_status(house,facility.id)
+			tone = GOOD
+			if not facility.open: tone = FIXED
+			elif not stats.connected: tone = BAD
+			elif facility.kind == "Parking garage" and stats.parked >= stats.capacity: tone = CAUTION
+		if service_colors.get(facility.id,-1) != tone:
+			service_colors[facility.id] = tone
+			paint_section(-int(facility.depth),Vector3i(facility.column,facility.width,-1),tone)
+			changed = true
 	for f in floors:
 		for section: Vector3i in sections[f]:
 			var unit := section.z
@@ -163,7 +187,7 @@ func sample_rooms():
 			paint_section(f,section,color,stressed != 0)
 			changed = true
 	if changed:
-		var raster := Image.create_from_data(WIDTH,floors,false,Image.FORMAT_RGBA8,pixels)
+		var raster := Image.create_from_data(WIDTH,floors-bottom,false,Image.FORMAT_RGBA8,pixels)
 		if atlas == null: atlas = ImageTexture.create_from_image(raster)
 		else: atlas.update(raster)
 
@@ -210,6 +234,20 @@ func price_description(unit: int) -> String:
 	return "Public access"
 
 func description(col: float, f: int, unit: int) -> String:
+	if f < 0:
+		var column := floori(col)
+		if not house.substructure.covers(-f,column,column+1): return "B%d · unexcavated earth" % -f
+		var room: Dictionary = house.substructure.facility_at(-f,column)
+		if room.is_empty(): return "B%d · excavated deck" % -f
+		var stats: Dictionary = house.concourse.facility_status(house,room.id)
+		var service := "Connected" if stats.connected else "No street route"
+		if not room.open: service = "Closed"
+		if room.kind == "Parking garage": service += " · %d/%d parked" % [stats.parked,stats.capacity]
+		if room.kind == "Transit platform":
+			var train: Dictionary = house.concourse.train_state(house,room.id)
+			if train.present: service += " · train at platform"
+			elif train.next_minute >= 0: service += " · next %02d:%02d" % [(int(train.next_minute)/60)%24,int(train.next_minute)%60]
+		return "B%d  %s\n%s" % [-f,room.kind,service]
 	if f < 0 or f >= floors: return ""
 	if mode == WAITS:
 		var bank := bank_at(col,f)

@@ -1,0 +1,86 @@
+name: Windows development build
+on:
+  push:
+    branches: ['development/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-godot
+      - name: Build Station House
+        shell: pwsh
+        run: ./tools/Build-StationHouse.ps1 -Godot $env:TRANSIT_EDITOR
+      - name: Unpack and verify the Windows download
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $packages = @(Get-ChildItem -LiteralPath dist -Filter 'SlopTower-StationHouse-*-Windows-x64.zip' -File)
+          if ($packages.Count -ne 1) { throw 'Expected a single Windows ZIP.' }
+          $zip = $packages[0]
+          if ($zip.Name -notmatch '^SlopTower-StationHouse-(\d+\.\d+\.\d+)-Windows-x64\.zip$') { throw 'Unrecognized Windows ZIP version.' }
+          $version = $Matches[1]
+          $checksum = ((Get-Content -LiteralPath "$($zip.FullName).sha256" -Raw).Trim() -split '\s+')[0]
+          if ((Get-FileHash -LiteralPath $zip.FullName).Hash -ne $checksum) { throw 'The Windows ZIP checksum differs.' }
+          $install = Join-Path $env:RUNNER_TEMP 'StationHouse-development'
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath $install
+          ./tools/Test-StationHouseExport.ps1 -Godot $env:TRANSIT_EDITOR -GameDirectory $install -Reference "releases/station-house-$version-payload.json"
+          $season = & $env:TRANSIT_EDITOR --headless --audio-driver Dummy --main-pack (Join-Path $install 'SlopTower.pck') --script (Resolve-Path ./tools/measure-concourse-season.gd)
+          $status = $LASTEXITCODE
+          $season | Write-Output
+          $report = $season | Where-Object { $_ -match '^\{' } | Select-Object -Last 1 | ConvertFrom-Json
+          if ($status -ne 0 -or -not $report.passed -or $report.campaigns.Count -ne 6) { throw 'The operating-season test failed.' }
+      - name: Keep the verified development package
+        uses: actions/upload-artifact@v4
+        with:
+          name: StationHouse-Windows-x64-development
+          path: |
+            dist/SlopTower-StationHouse-*-Windows-x64.zip
+            dist/SlopTower-StationHouse-*-Windows-x64.zip.sha256
+          if-no-files-found: error
+          retention-days: 14
+  windows_gui:
+    name: Native Windows window and fullscreen
+    needs: windows
+    runs-on: windows-2022
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-godot
+      - uses: actions/download-artifact@v4
+        with:
+          name: StationHouse-Windows-x64-development
+          path: ${{ runner.temp }}/verified-package
+      - name: Open an occupied tower and close its native window
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = Join-Path $env:RUNNER_TEMP 'verified-package'
+          $archives = @(Get-ChildItem -LiteralPath $source -Filter '*.zip' -File)
+          if ($archives.Count -ne 1) { throw 'Expected one verified development archive.' }
+          $install = Join-Path $env:RUNNER_TEMP 'native-install'
+          Expand-Archive -LiteralPath $archives[0].FullName -DestinationPath $install
+          $fixtures = Join-Path $env:RUNNER_TEMP 'occupied-basements'
+          $evidence = Join-Path $env:RUNNER_TEMP 'lifecycle-evidence'
+          $env:APPDATA = Join-Path $env:RUNNER_TEMP 'fixture-profile'
+          New-Item -ItemType Directory -Path $env:APPDATA,$evidence -Force | Out-Null
+          & $env:TRANSIT_EDITOR --headless --audio-driver Dummy --main-pack (Join-Path $install 'SlopTower.pck') --script (Resolve-Path ./tools/prepare-mixed-close.gd) -- $fixtures
+          if ($LASTEXITCODE -ne 0) { throw 'Could not reproduce the occupied save.' }
+          $failures = @()
+          foreach ($case in 'vacant-fullscreen','mixed-windowed','mixed-fullscreen') {
+            python ./tools/verify-windows-lifecycle.py --game-directory $install --fixture-directory $fixtures --output-directory $evidence --case $case --rendering-driver d3d12
+            if ($LASTEXITCODE -ne 0) { $failures += $case }
+          }
+          if ($failures.Count) { throw "Native Windows cases failed: $($failures -join ', ')." }
+      - name: Keep the renderer, save and native exit evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Windows-native-window-evidence
+          path: ${{ runner.temp }}/lifecycle-evidence
+          if-no-files-found: warn
+          retention-days: 14
